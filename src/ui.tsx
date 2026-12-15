@@ -93,6 +93,7 @@ iframe.html{display:block;width:100%;height:70vh;border:1px solid var(--rule);bo
 .idle{display:grid;place-items:center;height:100%;margin:0;color:var(--slate)}
 main.main{grid-area:main;overflow-y:auto;padding:1rem;background:var(--surface)}
 main.main>*{max-width:46rem}
+[role=group] button{white-space:nowrap}
 main.main h1{font-size:1.3rem}
 .envelope{display:grid;grid-template-columns:4rem 1fr;align-items:center;column-gap:.6rem;border-bottom:1px solid var(--rule);margin-bottom:1rem}
 .envelope label{color:var(--slate);font-size:.9rem;margin:0}
@@ -105,7 +106,7 @@ main.login{grid-column:1/-1;grid-row:1/-1;width:100%;max-width:21rem;margin:16vh
 .login h1{font-size:1.4rem}
 code.key{word-break:break-all}
 @media (min-width:720px){
- body,body.reading{grid-template:"top top" auto "nav nav" auto "list read" 1fr/minmax(17rem,22rem) 1fr}
+ body:not(.page){grid-template:"top top" auto "nav nav" auto "list read" 1fr/minmax(17rem,22rem) 1fr}
  body.reading .list{display:flex}
  body:not(.reading) .read{display:block}
  .list{border-right:1px solid var(--rule)}
@@ -116,7 +117,7 @@ code.key{word-break:break-all}
  main.main{padding:1.5rem 2rem}
 }
 @media (min-width:1100px){
- body,body.reading{grid-template:"top top top" auto "nav list read" 1fr/11.5rem minmax(19rem,26rem) 1fr}
+ body:not(.page){grid-template:"top top top" auto "nav list read" 1fr/11.5rem minmax(19rem,26rem) 1fr}
  body.page{grid-template:"top top" auto "nav main" 1fr/11.5rem 1fr}
  .brand{width:10.5rem}
  nav.nav{display:block;padding:.75rem .6rem;border-bottom:0;overflow-y:auto}
