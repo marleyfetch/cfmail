@@ -26,7 +26,7 @@ export const changes = ({ domain, routingOn, sendingOn, firstDeploy, version }) 
         `Route mail for *@${domain} to the Worker`,
         "Create the database tables",
       ]
-    : [`Deploy cfmail ${version} to https://mail.${domain}`, "Apply any new database migrations"]),
+    : ["Apply any new database migrations", `Deploy cfmail ${version} to https://mail.${domain}`]),
 ];
 
 export const secretsFile = (password, sessionSecret) =>
@@ -116,6 +116,8 @@ async function main() {
   save();
 
   if (!firstDeploy) {
+    step("Applying database migrations");
+    cfLive("d1", "migrations", "apply", settings.databaseId);
     step("Deploying");
     cfLive("deploy");
   } else {
@@ -133,10 +135,9 @@ async function main() {
     settings.databaseId = cfJson("d1", "list", "--name", "cfmail").find((d) => d.name === "cfmail")?.uuid;
     if (!settings.databaseId) stop("Deployed, but the cfmail database was not found. Run setup again.");
     save();
+    step("Creating the database tables");
+    cfLive("d1", "migrations", "apply", settings.databaseId);
   }
-
-  step("Applying database migrations");
-  cfLive("d1", "migrations", "apply", settings.databaseId);
 
   console.log(`
 ✓ cfmail is running at https://mail.${settings.domain}

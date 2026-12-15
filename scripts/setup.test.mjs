@@ -20,10 +20,10 @@ test("a first install lists every change it will make to the account", () => {
   ]);
 });
 
-test("a rerun lists only the deploy and new migrations", () => {
+test("a rerun migrates the database before deploying the code that needs it", () => {
   assert.deepEqual(changes({ domain: "example.com", routingOn: true, sendingOn: true, firstDeploy: false, version: "1.2.3" }), [
-    "Deploy cfmail 1.2.3 to https://mail.example.com",
     "Apply any new database migrations",
+    "Deploy cfmail 1.2.3 to https://mail.example.com",
   ]);
 });
 

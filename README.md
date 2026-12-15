@@ -71,7 +71,7 @@ Nothing else in the account is changed.
 Continue? [y/N]
 ```
 
-Anything other than `y` stops with nothing changed. A step that is already done is left out of the list, so if setup stops part way, fix the problem and run it again. Rerun it to deploy an update; the list is then just the deploy and new migrations. You're only asked for the password the first time.
+Anything other than `y` stops with nothing changed. A step that is already done is left out of the list, so if setup stops part way, fix the problem and run it again. Rerun it to deploy an update; the list is then just the new migrations and the deploy, in that order, so the database is ready before the code that needs it. You're only asked for the password the first time.
 
 ### What you're trusting
 
