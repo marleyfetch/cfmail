@@ -18,11 +18,11 @@ export const sessionCookie = async () =>
     .get("set-cookie")!
     .split(";")[0];
 
-export const createKey = async (name = "test") => {
+export const createKey = async (name = "test", read_only = false) => {
   const res = await call("/api/keys", {
     method: "POST",
     headers: { cookie: await sessionCookie(), "content-type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, read_only }),
   });
   return (await res.json()) as { id: string; key: string };
 };

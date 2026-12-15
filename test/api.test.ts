@@ -129,3 +129,28 @@ Content-Type: text/plain
   const { id: sentId } = await res.json<{ id: string }>();
   expect(await (await api(`/messages/${sentId}`, key)).json()).toMatchObject({ folder: "sent", subject: "Re: Question" });
 });
+
+it("lets a read-only key read mail but not send, change or delete it", async () => {
+  const send = vi.spyOn(env.EMAIL, "send");
+  const id = await storeInbound(env, bytes(`From: ana@example.org
+To: ${ours("hello")}
+Subject: Read me
+Message-ID: <ro-1@example.org>
+Content-Type: text/plain
+
+Just reading.
+`));
+  const { key } = await createKey("reader", true);
+
+  expect((await api("/messages", key)).status).toBe(200);
+  expect((await api(`/messages/${id}`, key)).status).toBe(200);
+  const refused = [
+    await api("/send", key, { method: "POST", body: JSON.stringify({ from: ours("hello"), to: ["ana@example.org"], subject: "x", text: "x" }) }),
+    await api(`/messages/${id}/reply`, key, { method: "POST", body: JSON.stringify({ text: "x" }) }),
+    await api(`/messages/${id}`, key, { method: "PATCH", body: JSON.stringify({ is_read: true }) }),
+    await api(`/messages/${id}`, key, { method: "DELETE" }),
+  ];
+  expect(refused.map((r) => r.status)).toEqual([403, 403, 403, 403]);
+  expect(await refused[0].json()).toEqual({ error: "This key can only read mail." });
+  expect(send).not.toHaveBeenCalled();
+});

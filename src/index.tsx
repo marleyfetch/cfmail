@@ -304,8 +304,8 @@ app.get("/settings", async (c) => {
   return c.html(<SettingsPage counts={counts} keys={keys} newKey={newKey} flash={f} />);
 });
 app.post("/settings/keys", async (c) => {
-  const { name } = await c.req.parseBody();
-  const { key } = await createKey(c.env, z.string().min(1).max(100).parse(name));
+  const { name, read_only } = await c.req.parseBody();
+  const { key } = await createKey(c.env, z.string().min(1).max(100).parse(name), read_only === "1");
   await setSignedCookie(c, "newkey", key, c.env.SESSION_SECRET, { ...FLASH, maxAge: 60 });
   return c.redirect("/settings", 303);
 });

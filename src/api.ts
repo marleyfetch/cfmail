@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
-import { createKey, deleteKey, hasSession, listKeys, requireKeyOrSession } from "./auth";
+import { type Auth, createKey, deleteKey, hasSession, listKeys, requireKeyOrSession } from "./auth";
 import {
   deleteMessage,
   FOLDERS,
@@ -31,7 +31,7 @@ const sessionOnly = createMiddleware<{ Bindings: Env }>(async (c, next) => {
   await next();
 });
 
-export const api = new Hono<{ Bindings: Env }>();
+export const api = new Hono<Auth>();
 
 api.onError((err, c) => {
   if (err instanceof z.ZodError) return c.json({ error: "Invalid request", issues: err.issues }, 400);
@@ -40,13 +40,19 @@ api.onError((err, c) => {
 });
 
 api.use(requireKeyOrSession);
+api.use(async (c, next) => {
+  if (c.get("readOnly") && c.req.method !== "GET") return c.json({ error: "This key can only read mail." }, 403);
+  await next();
+});
 api.use("/keys", sessionOnly);
 api.use("/keys/*", sessionOnly);
 
 api.get("/keys", async (c) => c.json(await listKeys(c.env)));
 api.post("/keys", async (c) => {
-  const { name } = z.object({ name: z.string().min(1).max(100) }).parse(await c.req.json());
-  return c.json(await createKey(c.env, name), 201);
+  const { name, read_only } = z
+    .object({ name: z.string().min(1).max(100), read_only: z.boolean().default(false) })
+    .parse(await c.req.json());
+  return c.json(await createKey(c.env, name, read_only), 201);
 });
 api.delete("/keys/:id", async (c) => {
   await deleteKey(c.env, c.req.param("id"));

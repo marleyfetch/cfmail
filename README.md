@@ -103,7 +103,7 @@ Open `https://mail.<your-domain>` and sign in with the admin password.
 
 ### REST API
 
-Create a key under **Settings** and send it as `Authorization: Bearer <key>`.
+Create a key under **Settings** and send it as `Authorization: Bearer <key>`. A read-only key can list and read mail, but any request that would send, change or delete mail gets a 403.
 
 ```bash
 curl "https://mail.example.com/api/messages?q=invoice" -H "Authorization: Bearer $KEY"
@@ -134,6 +134,8 @@ claude mcp add --transport http cfmail https://mail.example.com/mcp --header "Au
 ```
 
 Tools: `list_messages`, `get_message`, `send_email`, `reply`, `update_message`. Assistants can't delete mail for good; they can only move it to Trash.
+
+An assistant reading your mail also reads whatever strangers write in it, and a message can try to tell it what to do. If the assistant only needs to read, give it a read-only key: it then sees just `list_messages` and `get_message`, so there's nothing it can be talked into sending.
 
 ## Development
 

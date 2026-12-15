@@ -136,3 +136,10 @@ it("loads a same-origin script that shows times in the browser's timezone", asyn
   expect(js.headers.get("content-type")).toContain("javascript");
   expect(await js.text()).toContain("Intl.DateTimeFormat");
 });
+
+it("creates a read-only key from Settings and labels it", async () => {
+  const res = await form("/settings/keys", { name: "assistant", read_only: "1" });
+  expect(res.status).toBe(303);
+  const settings = await page("/settings");
+  expect(settings).toMatch(/assistant<\/td>[\s\S]*?Read only/);
+});

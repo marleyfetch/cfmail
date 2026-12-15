@@ -2,14 +2,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Hono } from "hono";
 import { z } from "zod";
-import { requireKey } from "./auth";
+import { type Auth, requireKey } from "./auth";
 import { FOLDERS, getMessage, listAttachments, listMessages, updateMessage } from "./db";
 import { replyDefaults, SendBody, sendMail } from "./send";
 
 const result = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data) }] });
 const notFound = { content: [{ type: "text" as const, text: "No message with that id." }], isError: true };
 
-function server(env: Env) {
+function server(env: Env, readOnly: boolean) {
   const s = new McpServer({ name: "cfmail", version: "1.0.0" });
 
   s.registerTool(
@@ -39,6 +39,8 @@ function server(env: Env) {
       return m ? result({ ...m, attachments: await listAttachments(env, id) }) : notFound;
     },
   );
+
+  if (readOnly) return s;
 
   s.registerTool(
     "send_email",
@@ -84,11 +86,11 @@ function server(env: Env) {
   return s;
 }
 
-export const mcp = new Hono<{ Bindings: Env }>();
+export const mcp = new Hono<Auth>();
 
 mcp.use(requireKey);
 mcp.all("/", async (c) => {
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-  await server(c.env).connect(transport);
+  await server(c.env, c.get("readOnly")).connect(transport);
   return transport.handleRequest(c.req.raw);
 });

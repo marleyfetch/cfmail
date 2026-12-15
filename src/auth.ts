@@ -27,7 +27,7 @@ export const endAllSessions = async (c: Context<{ Bindings: Env }>) => {
   deleteCookie(c, "session", { path: "/", secure: true });
 };
 
-export const hasSession = async (c: Context<{ Bindings: Env }>) => {
+export const hasSession = async <E extends { Bindings: Env }>(c: Context<E>) => {
   const [expiresAt, gen = "0"] = ((await getSignedCookie(c, c.env.SESSION_SECRET, "session")) || "").split(":");
   return !!expiresAt && Number(expiresAt) >= Date.now() && Number(gen) === (await generation(c.env));
 };
@@ -37,39 +37,47 @@ export const requireSession = createMiddleware<{ Bindings: Env }>(async (c, next
   await next();
 });
 
-export const requireKeyOrSession = createMiddleware<{ Bindings: Env }>(async (c, next) => {
+export type Auth = { Bindings: Env; Variables: { readOnly: boolean } };
+
+export const requireKeyOrSession = createMiddleware<Auth>(async (c, next) => {
   const bearer = c.req.header("authorization")?.match(/^Bearer (\S+)$/)?.[1];
-  const ok = bearer ? await keyIsValid(c.env, bearer) : await hasSession(c);
-  if (!ok) return c.json({ error: "Unauthorized" }, 401);
+  if (bearer) {
+    const key = await findKey(c.env, bearer);
+    if (!key) return c.json({ error: "Unauthorized" }, 401);
+    c.set("readOnly", key.read_only === 1);
+  } else if (!(await hasSession(c))) return c.json({ error: "Unauthorized" }, 401);
   await next();
 });
 
-export const requireKey = createMiddleware<{ Bindings: Env }>(async (c, next) => {
+export const requireKey = createMiddleware<Auth>(async (c, next) => {
   const bearer = c.req.header("authorization")?.match(/^Bearer (\S+)$/)?.[1];
-  if (!bearer || !(await keyIsValid(c.env, bearer))) return c.json({ error: "Unauthorized" }, 401);
+  const key = bearer && (await findKey(c.env, bearer));
+  if (!key) return c.json({ error: "Unauthorized" }, 401);
+  c.set("readOnly", key.read_only === 1);
   await next();
 });
 
-const keyIsValid = async (env: Env, key: string) =>
-  !!(await env.DB.prepare("UPDATE api_keys SET last_used_at = ? WHERE hash = ? RETURNING id")
+const findKey = async (env: Env, key: string) =>
+  env.DB.prepare("UPDATE api_keys SET last_used_at = ? WHERE hash = ? RETURNING read_only")
     .bind(Date.now(), hex(await sha256(key)))
-    .first());
+    .first<{ read_only: number }>();
 
-export async function createKey(env: Env, name: string) {
+export async function createKey(env: Env, name: string, readOnly = false) {
   const id = crypto.randomUUID();
   const key = `cfm_${hex(crypto.getRandomValues(new Uint8Array(24)).buffer)}`;
-  await env.DB.prepare("INSERT INTO api_keys (id, name, prefix, hash, created_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(id, name, key.slice(0, 12), hex(await sha256(key)), Date.now())
+  await env.DB.prepare("INSERT INTO api_keys (id, name, prefix, hash, read_only, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, name, key.slice(0, 12), hex(await sha256(key)), readOnly ? 1 : 0, Date.now())
     .run();
   return { id, key };
 }
 
 export const listKeys = async (env: Env) =>
   (
-    await env.DB.prepare("SELECT id, name, prefix, created_at, last_used_at FROM api_keys ORDER BY created_at DESC").all<{
+    await env.DB.prepare("SELECT id, name, prefix, read_only, created_at, last_used_at FROM api_keys ORDER BY created_at DESC").all<{
       id: string;
       name: string;
       prefix: string;
+      read_only: number;
       created_at: number;
       last_used_at: number | null;
     }>()

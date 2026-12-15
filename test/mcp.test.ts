@@ -9,8 +9,8 @@ import { BASE, bytes, call, createKey, sessionCookie } from "./helpers";
 
 const ours = (local: string) => `${local}@${env.DOMAIN}`;
 
-const connect = async () => {
-  const { key } = await createKey("mcp");
+const connect = async (readOnly = false) => {
+  const { key } = await createKey("mcp", readOnly);
   const client = new Client({ name: "test", version: "1" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(BASE + "/mcp"), {
@@ -33,6 +33,11 @@ it("refuses requests without an API key, even with a session", async () => {
 it("offers the mail tools", async () => {
   const { tools } = await (await connect()).listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(["get_message", "list_messages", "reply", "send_email", "update_message"]);
+});
+
+it("offers a read-only key only the tools that read", async () => {
+  const { tools } = await (await connect(true)).listTools();
+  expect(tools.map((t) => t.name).sort()).toEqual(["get_message", "list_messages"]);
 });
 
 it("searches and reads a message", async () => {

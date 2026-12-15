@@ -756,7 +756,7 @@ export const ComposePage = ({
   );
 };
 
-type KeyRow = { id: string; name: string; prefix: string; created_at: number; last_used_at: number | null };
+type KeyRow = { id: string; name: string; prefix: string; read_only: number; created_at: number; last_used_at: number | null };
 
 export const SettingsPage = ({
   counts,
@@ -791,6 +791,11 @@ export const SettingsPage = ({
           <input name="name" aria-label="Key name" placeholder="Name it after where it's used" required maxlength={100} />
           <button type="submit">Create key</button>
         </fieldset>
+        <label>
+          <input type="checkbox" name="read_only" value="1" />
+          Read only: the key can read mail but not send, change or delete it. Use this for assistants that read mail
+          from people you don't know.
+        </label>
       </form>
       {keys.length ? (
         <div class="overflow-auto">
@@ -799,6 +804,7 @@ export const SettingsPage = ({
               <tr>
                 <th>Name</th>
                 <th>Key</th>
+                <th>Access</th>
                 <th>Created</th>
                 <th>Last used</th>
                 <th>
@@ -813,6 +819,7 @@ export const SettingsPage = ({
                   <td>
                     <code>{k.prefix}…</code>
                   </td>
+                  <td>{k.read_only ? "Read only" : "Read and send"}</td>
                   <td>
                     <Time ms={k.created_at} />
                   </td>
