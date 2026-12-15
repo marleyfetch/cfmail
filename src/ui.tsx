@@ -316,7 +316,12 @@ const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "s
   </>
 );
 
-export const LoginPage = ({ failed }: { failed?: boolean }) => (
+const LOGIN_ERRORS = {
+  wrong: "That password is not right. Try again.",
+  blocked: "Too many sign-in attempts. Wait a minute, then try again.",
+};
+
+export const LoginPage = ({ failed }: { failed?: keyof typeof LOGIN_ERRORS }) => (
   <Page title="Log in" bodyClass="page">
     <main class="login">
       <h1>cfmail</h1>
@@ -332,7 +337,7 @@ export const LoginPage = ({ failed }: { failed?: boolean }) => (
           aria-invalid={failed ? "true" : undefined}
           aria-describedby={failed ? "login-error" : undefined}
         />
-        {failed && <small id="login-error">That password is not right. Try again.</small>}
+        {failed && <small id="login-error">{LOGIN_ERRORS[failed]}</small>}
         <button type="submit">Log in</button>
       </form>
     </main>

@@ -112,3 +112,19 @@ it("logging out ends every session, not just this browser's", async () => {
   expect((await get("/", await sessionCookie())).status).toBe(200);
 });
 
+it("stops taking passwords from an address after five wrong ones in a minute", async () => {
+  const attempt = (password: string) =>
+    worker.fetch(
+      new Request(BASE + "/login", {
+        method: "POST",
+        headers: { origin: BASE, "cf-connecting-ip": "203.0.113.9", "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ password }),
+      }),
+      env,
+    );
+  for (let i = 0; i < 5; i++) expect((await attempt("wrong")).status).toBe(401);
+  const blocked = await attempt("correct horse");
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("set-cookie")).toBeNull();
+  expect(await blocked.text()).toContain("Too many sign-in attempts");
+});

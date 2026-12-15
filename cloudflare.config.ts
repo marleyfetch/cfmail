@@ -17,6 +17,7 @@ export default defineConfig({
       EMAIL: bindings.sendEmail(),
       DB: bindings.d1({ name: "cfmail", id: databaseId || undefined }),
       BUCKET: bindings.r2({ name: "cfmail" }),
+      LOGIN_LIMIT: bindings.rateLimit({ namespace: "7001", simple: { limit: 5, period: 60 } }),
       ADMIN_PASSWORD: bindings.secret(),
       SESSION_SECRET: bindings.secret(),
     },

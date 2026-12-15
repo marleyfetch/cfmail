@@ -65,9 +65,12 @@ app.use(
 
 app.get("/login", (c) => c.html(<LoginPage />));
 app.post("/login", async (c) => {
+  // ponytail: Cloudflare always sends this header; only local dev and tests go without it, and without the limit.
+  const ip = c.req.header("cf-connecting-ip");
+  if (ip && !(await c.env.LOGIN_LIMIT.limit({ key: ip })).success) return c.html(<LoginPage failed="blocked" />, 429);
   const { password } = await c.req.parseBody();
   if (typeof password !== "string" || !(await passwordMatches(c.env, password)))
-    return c.html(<LoginPage failed />, 401);
+    return c.html(<LoginPage failed="wrong" />, 401);
   await startSession(c);
   return c.redirect("/");
 });
