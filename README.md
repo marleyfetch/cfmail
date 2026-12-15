@@ -36,17 +36,51 @@ npm install
 npm run setup
 ```
 
-Setup asks for your domain and an admin password, then:
+Or paste this into Claude Code or another coding agent, with your domain filled in:
 
-1. Signs you in to Cloudflare in the browser.
-2. Checks for Workers Paid and for other mail providers' MX records.
-3. Turns on Email Routing and Email Sending for the domain. This adds the MX, SPF and DKIM records, plus DMARC if you don't have one.
-4. Deploys the Worker at `https://mail.<your-domain>`. This creates the D1 database and R2 bucket and routes `*@<your-domain>` to the Worker.
-5. Creates the database tables.
+```text
+Install cfmail (https://github.com/marleyfetch/cfmail) for my domain example.com.
 
-Each step checks before it acts, so if setup stops part way, fix the problem and run it again. Rerun it to deploy updates after `git pull`. You're only asked for the password the first time.
+1. Clone the repo and run npm install. It needs Node 24 or newer.
+2. Read scripts/setup.mjs and the README. In a few lines, tell me what setup
+   will change in my Cloudflare account and anything that could stop it,
+   such as my domain already having MX records from another mail provider.
+3. Don't run setup yourself. It asks for my admin password and waits for my
+   yes, so give me the exact command to run in my own terminal.
+4. When I tell you it's done, check that https://mail.example.com shows the
+   sign-in page. If setup stopped, help me fix the cause, then I'll rerun it.
+```
 
-If your Cloudflare login has more than one account, set `CLOUDFLARE_ACCOUNT_ID` before running setup.
+The agent reads the code and explains it, but you run setup yourself. That way your password never passes through the agent, and you're the one who says yes to the changes.
+
+Setup runs in two halves.
+
+**It looks first.** It signs you in to Cloudflare in the browser, then checks that you have Workers Paid, that no other mail provider's MX records are on the domain, and what is already set up. None of this changes anything.
+
+**Then it asks.** It lists every change it is about to make in your account, names the account, and waits for `y`. On a first install the list is:
+
+```
+Setup will make these changes in the Cloudflare account "Your Account":
+  • Turn on Email Routing for example.com (adds MX, SPF and DKIM records)
+  • Turn on Email Sending for example.com (adds cf-bounce.example.com records, and DMARC if you have none)
+  • Create the cfmail Worker at https://mail.example.com, a D1 database and an R2 bucket
+  • Route mail for *@example.com to the Worker
+  • Create the database tables
+Nothing else in the account is changed.
+
+Continue? [y/N]
+```
+
+Anything other than `y` stops with nothing changed. A step that is already done is left out of the list, so if setup stops part way, fix the problem and run it again. Rerun it to deploy updates after `git pull`; the list is then just the deploy and new migrations. You're only asked for the password the first time.
+
+### What you're trusting
+
+- **Your mail stays in your account.** It is stored in your D1 database and R2 bucket and sent through your Email Sending. cfmail has no server of its own and reports nothing to us or anyone else.
+- **Setup uses your own Cloudflare login.** You never create or paste an API token, and setup stores none. It only saves your domain and database id, in `cfmail.json`.
+- **You can read all of it.** Setup is one file, [`scripts/setup.mjs`](scripts/setup.mjs), and every change it makes is a `cf` command printed as it runs.
+- **You can remove all of it.** See [Uninstall](#uninstall).
+
+If your Cloudflare login has more than one account, setup stops and asks you to set `CLOUDFLARE_ACCOUNT_ID`, so it never picks one for you.
 
 If you already have a catch-all routing rule, deploy asks before replacing it. Rules for specific addresses, like forwards to other inboxes, are left alone and still take priority.
 

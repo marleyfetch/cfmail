@@ -15,9 +15,27 @@ const SCOPES =
 export const foreignMx = (records) =>
   records.map((r) => r.exchange.toLowerCase()).filter((x) => !x.endsWith(".mx.cloudflare.net"));
 
+export const changes = ({ domain, routingOn, sendingOn, firstDeploy }) => [
+  ...(routingOn ? [] : [`Turn on Email Routing for ${domain} (adds MX, SPF and DKIM records)`]),
+  ...(sendingOn ? [] : [`Turn on Email Sending for ${domain} (adds cf-bounce.${domain} records, and DMARC if you have none)`]),
+  ...(firstDeploy
+    ? [
+        `Create the cfmail Worker at https://mail.${domain}, a D1 database and an R2 bucket`,
+        `Route mail for *@${domain} to the Worker`,
+        "Create the database tables",
+      ]
+    : [`Deploy this version of cfmail to https://mail.${domain}`, "Apply any new database migrations"]),
+];
+
+export const secretsFile = (password, sessionSecret) =>
+  JSON.stringify({ ADMIN_PASSWORD: password, SESSION_SECRET: sessionSecret });
+
 const cf = (...args) => execFileSync("npx", ["cf", ...args], { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] });
 const cfJson = (...args) => JSON.parse(cf(...args));
-const cfLive = (...args) => execFileSync("npx", ["cf", ...args], { stdio: "inherit" });
+const cfLive = (...args) => {
+  console.log(`  $ cf ${args.join(" ")}`);
+  execFileSync("npx", ["cf", ...args], { stdio: "inherit" });
+};
 const step = (msg) => console.log(`\n→ ${msg}`);
 const stop = (msg) => {
   console.error(`\n✗ ${msg}`);
@@ -38,11 +56,22 @@ async function main() {
   const save = () => writeFileSync("cfmail.json", JSON.stringify(settings, null, 2) + "\n");
 
   step("Checking your Cloudflare sign-in");
+  let me;
   try {
-    if (!cfJson("auth", "whoami").authenticated) throw new Error();
+    me = cfJson("auth", "whoami");
+    if (!me.authenticated) throw new Error();
   } catch {
     cfLive("auth", "login", "--no-device", "--scopes", SCOPES);
+    me = cfJson("auth", "whoami");
   }
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const account = accountId ? me.accounts.find((a) => a.id === accountId) : me.accounts.length === 1 && me.accounts[0];
+  if (!account)
+    stop(
+      accountId
+        ? `Your login has no account with id ${accountId}.`
+        : "Your login has more than one account. Set CLOUDFLARE_ACCOUNT_ID to the one to use, then run setup again.",
+    );
 
   const domain = process.argv[2] || settings.domain || (await ask("Domain to use for mail (e.g. example.com): "));
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(domain)) stop(`"${domain}" is not a domain name.`);
@@ -62,17 +91,29 @@ async function main() {
         "cfmail would take over all mail for the domain. Remove those MX records first, or use a domain with no other mail provider.",
     );
 
-  step("Turning on Email Routing");
-  if (cfJson("email-routing", "settings", "get", "--zone", settings.domain).enabled) console.log("  already on");
-  else cfLive("email-routing", "enable", "--zone", settings.domain);
+  step("Checking Email Routing and Email Sending");
+  const routingOn = cfJson("email-routing", "settings", "get", "--zone", settings.domain).enabled;
+  const sendingOn = cfJson("email-sending", "subdomains", "list", "--zone", settings.domain).some(
+    (s) => s.name === settings.domain && s.enabled,
+  );
+  const firstDeploy = !settings.databaseId;
 
-  step("Turning on Email Sending");
-  const senders = cfJson("email-sending", "subdomains", "list", "--zone", settings.domain);
-  if (senders.some((s) => s.name === settings.domain && s.enabled)) console.log("  already on");
-  else cfLive("email-sending", "subdomains", "create", "--zone", settings.domain, "--name", settings.domain);
+  console.log(`\nSetup will make these changes in the Cloudflare account "${account.name}":`);
+  for (const change of changes({ domain: settings.domain, routingOn, sendingOn, firstDeploy })) console.log(`  • ${change}`);
+  console.log("Nothing else in the account is changed.");
+  if ((await ask("\nContinue? [y/N] ")).toLowerCase() !== "y") stop("Nothing was changed.");
+
+  if (!routingOn) {
+    step("Turning on Email Routing");
+    cfLive("email-routing", "enable", "--zone", settings.domain);
+  }
+  if (!sendingOn) {
+    step("Turning on Email Sending");
+    cfLive("email-sending", "subdomains", "create", "--zone", settings.domain, "--name", settings.domain);
+  }
   save();
 
-  if (settings.databaseId) {
+  if (!firstDeploy) {
     step("Deploying");
     cfLive("deploy");
   } else {
@@ -80,9 +121,9 @@ async function main() {
     const password = await ask("Admin password (at least 12 characters): ", { hidden: true });
     if (password.length < 12) stop("The password must be at least 12 characters.");
     const dir = mkdtempSync(join(tmpdir(), "cfmail-"));
-    const file = join(dir, "secrets.env");
+    const file = join(dir, "secrets.json");
     try {
-      writeFileSync(file, `ADMIN_PASSWORD=${password}\nSESSION_SECRET=${randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
+      writeFileSync(file, secretsFile(password, randomBytes(32).toString("hex")), { mode: 0o600 });
       cfLive("deploy", "--secrets-file", file);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { foreignMx } from "./setup.mjs";
+import { changes, foreignMx, secretsFile } from "./setup.mjs";
 
 test("only MX records outside Cloudflare Email Routing count as another provider", () => {
   assert.deepEqual(foreignMx([{ exchange: "route1.mx.cloudflare.net" }, { exchange: "route2.MX.cloudflare.net" }]), []);
@@ -8,4 +8,26 @@ test("only MX records outside Cloudflare Email Routing count as another provider
     "aspmx.l.google.com",
   ]);
   assert.deepEqual(foreignMx([{ exchange: "evil.mx.cloudflare.net.example.com" }]), ["evil.mx.cloudflare.net.example.com"]);
+});
+
+test("a first install lists every change it will make to the account", () => {
+  assert.deepEqual(changes({ domain: "example.com", routingOn: false, sendingOn: false, firstDeploy: true }), [
+    "Turn on Email Routing for example.com (adds MX, SPF and DKIM records)",
+    "Turn on Email Sending for example.com (adds cf-bounce.example.com records, and DMARC if you have none)",
+    "Create the cfmail Worker at https://mail.example.com, a D1 database and an R2 bucket",
+    "Route mail for *@example.com to the Worker",
+    "Create the database tables",
+  ]);
+});
+
+test("a rerun lists only the deploy and new migrations", () => {
+  assert.deepEqual(changes({ domain: "example.com", routingOn: true, sendingOn: true, firstDeploy: false }), [
+    "Deploy this version of cfmail to https://mail.example.com",
+    "Apply any new database migrations",
+  ]);
+});
+
+test("the secrets file keeps a password with dotenv-special characters intact", () => {
+  const password = "a#b c=\"d'\n$e";
+  assert.equal(JSON.parse(secretsFile(password, "s")).ADMIN_PASSWORD, password);
 });
