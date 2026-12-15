@@ -7,7 +7,7 @@ import { api } from "./api";
 import { appJs } from "./app-js";
 import { mcp } from "./mcp";
 import { z } from "zod";
-import { createKey, deleteKey, endSession, listKeys, passwordMatches, requireSession, startSession } from "./auth";
+import { createKey, deleteKey, endAllSessions, listKeys, passwordMatches, requireSession, startSession } from "./auth";
 import {
   deleteMessage,
   emptyTrash,
@@ -71,8 +71,8 @@ app.post("/login", async (c) => {
   await startSession(c);
   return c.redirect("/");
 });
-app.post("/logout", (c) => {
-  endSession(c);
+app.post("/logout", async (c) => {
+  await endAllSessions(c);
   return c.redirect("/login");
 });
 

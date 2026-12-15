@@ -95,3 +95,20 @@ hi
   const row = await env.DB.prepare("SELECT is_read FROM messages WHERE id = ?").bind(id).first();
   expect(row).toEqual({ is_read: 1 });
 });
+
+it("logging out ends every session, not just this browser's", async () => {
+  const laptop = await sessionCookie();
+  const phone = await sessionCookie();
+  expect((await get("/", phone)).status).toBe(200);
+
+  const out = await worker.fetch(
+    new Request(BASE + "/logout", { method: "POST", headers: { origin: BASE, cookie: laptop } }),
+    env,
+  );
+  expect(out.headers.get("location")).toBe("/login");
+
+  expect((await get("/", laptop)).status).toBe(302);
+  expect((await get("/", phone)).status).toBe(302);
+  expect((await get("/", await sessionCookie())).status).toBe(200);
+});
+

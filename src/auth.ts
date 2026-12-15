@@ -10,8 +10,11 @@ const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString
 export const passwordMatches = async (env: Env, given: string) =>
   crypto.subtle.timingSafeEqual(await sha256(given), await sha256(env.ADMIN_PASSWORD));
 
-export const startSession = (c: Context<{ Bindings: Env }>) =>
-  setSignedCookie(c, "session", String(Date.now() + SESSION_MS), c.env.SESSION_SECRET, {
+const generation = async (env: Env) =>
+  (await env.DB.prepare("SELECT n FROM session_generation").first<number>("n")) ?? 0;
+
+export const startSession = async (c: Context<{ Bindings: Env }>) =>
+  setSignedCookie(c, "session", `${Date.now() + SESSION_MS}:${await generation(c.env)}`, c.env.SESSION_SECRET, {
     httpOnly: true,
     secure: true,
     sameSite: "Lax",
@@ -19,11 +22,14 @@ export const startSession = (c: Context<{ Bindings: Env }>) =>
     maxAge: SESSION_MS / 1000,
   });
 
-export const endSession = (c: Context) => deleteCookie(c, "session", { path: "/", secure: true });
+export const endAllSessions = async (c: Context<{ Bindings: Env }>) => {
+  await c.env.DB.prepare("UPDATE session_generation SET n = n + 1").run();
+  deleteCookie(c, "session", { path: "/", secure: true });
+};
 
 export const hasSession = async (c: Context<{ Bindings: Env }>) => {
-  const expiresAt = await getSignedCookie(c, c.env.SESSION_SECRET, "session");
-  return !!expiresAt && Number(expiresAt) >= Date.now();
+  const [expiresAt, gen = "0"] = ((await getSignedCookie(c, c.env.SESSION_SECRET, "session")) || "").split(":");
+  return !!expiresAt && Number(expiresAt) >= Date.now() && Number(gen) === (await generation(c.env));
 };
 
 export const requireSession = createMiddleware<{ Bindings: Env }>(async (c, next) => {
