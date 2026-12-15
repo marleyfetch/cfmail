@@ -82,3 +82,32 @@ it("refuses a subject that would add header lines", () => {
 });
 
 
+it("carries the whole References chain into a reply, and on into the reply after that", async () => {
+  const send = vi
+    .spyOn(env.EMAIL, "send")
+    .mockResolvedValueOnce({ messageId: "<r-4@cf.example>" })
+    .mockResolvedValueOnce({ messageId: "<r-6@cf.example>" });
+  const parentId = await storeInbound(env, bytes(`From: Ana <ana@example.org>
+To: ${ours("sales")}
+Subject: Re: Pricing question
+Message-ID: <c-3@example.org>
+In-Reply-To: <c-2@example.org>
+References: <c-1@example.org> <c-2@example.org>
+Content-Type: text/plain
+
+And for ten seats?
+`));
+  const parent = (await getMessage(env, parentId))!;
+  const replyId = await sendMail(env, { ...replyDefaults(env, parent), text: "Same price." }, parent);
+  expect(send.mock.calls[0][0].headers).toEqual({
+    "In-Reply-To": "<c-3@example.org>",
+    References: "<c-1@example.org> <c-2@example.org> <c-3@example.org>",
+  });
+
+  const ours4 = (await getMessage(env, replyId))!;
+  await sendMail(env, { ...replyDefaults(env, ours4), to: ["ana@example.org"], text: "Also, a discount." }, ours4);
+  expect(send.mock.calls[1][0].headers).toEqual({
+    "In-Reply-To": "<r-4@cf.example>",
+    References: "<c-1@example.org> <c-2@example.org> <c-3@example.org> <r-4@cf.example>",
+  });
+});

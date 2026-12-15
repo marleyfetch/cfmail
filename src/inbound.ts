@@ -26,9 +26,9 @@ export async function storeInbound(env: Env, raw: Uint8Array): Promise<string> {
 
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO messages (id, folder, message_id, in_reply_to, thread_id, from_addr, from_name,
+      `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, thread_id, from_addr, from_name,
          to_json, cc_json, subject, snippet, text, html, raw_key, size, has_attachments, created_at)
-       VALUES (?1, 'inbox', ?2, ?3,
+       VALUES (?1, 'inbox', ?2, ?3, ?17,
          COALESCE((SELECT thread_id FROM messages
                    WHERE message_id IN (SELECT value FROM json_each(?4))
                    ORDER BY created_at LIMIT 1), ?1),
@@ -50,6 +50,7 @@ export async function storeInbound(env: Env, raw: Uint8Array): Promise<string> {
       raw.byteLength,
       attachments.length ? 1 : 0,
       Date.now(),
+      email.references?.trim().replace(/\s+/g, " ") || null,
     ),
     ...attachments.map((a, n) =>
       env.DB.prepare(

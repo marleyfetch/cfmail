@@ -49,12 +49,10 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
   if (!mail.from.toLowerCase().endsWith(`@${env.DOMAIN}`))
     throw new SendError(`From must be an address @${env.DOMAIN}`, 400);
 
-  const headers = parent?.message_id
-    ? {
-        "In-Reply-To": parent.message_id,
-        References: [parent.in_reply_to, parent.message_id].filter(Boolean).join(" "),
-      }
-    : undefined;
+  const references = parent?.message_id
+    ? [parent.refs ?? parent.in_reply_to, parent.message_id].filter(Boolean).join(" ")
+    : null;
+  const headers = parent?.message_id ? { "In-Reply-To": parent.message_id, References: references! } : undefined;
   const request = {
     from: mail.from,
     to: mail.to,
@@ -79,14 +77,15 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
   await env.BUCKET.put(rawKey, record);
   const recipients = (list?: string[]) => JSON.stringify((list ?? []).map((address) => ({ address, name: "" })));
   await env.DB.prepare(
-    `INSERT INTO messages (id, folder, message_id, in_reply_to, thread_id, from_addr, to_json, cc_json,
+    `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, thread_id, from_addr, to_json, cc_json,
        subject, snippet, text, html, raw_key, size, is_read, created_at)
-     VALUES (?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+     VALUES (?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
   )
     .bind(
       id,
       messageId.startsWith("<") ? messageId : `<${messageId}>`,
       parent?.message_id ?? null,
+      references,
       parent?.thread_id ?? id,
       mail.from,
       recipients(mail.to),
