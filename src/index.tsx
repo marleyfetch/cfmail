@@ -1,26 +1,49 @@
 import { type Context, Hono } from "hono";
+import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
 import pico from "@picocss/pico/css/pico.min.css?raw";
 import { api } from "./api";
+import { appJs } from "./app-js";
 import { mcp } from "./mcp";
 import { z } from "zod";
 import { createKey, deleteKey, endSession, listKeys, passwordMatches, requireSession, startSession } from "./auth";
 import {
   deleteMessage,
+  emptyTrash,
   FOLDERS,
   type Folder,
+  deleteDraft,
+  foldersOf,
+  getDraft,
   getMessage,
+  listDrafts,
+  saveDraft,
+  type Message,
   listAttachments,
   listMessages,
   listThread,
   openMessage,
+  toggleStar,
   unreadCounts,
+  updateMany,
   updateMessage,
 } from "./db";
 import { storeInbound } from "./inbound";
-import { replyDefaults, SendBody, SendError, sendMail } from "./send";
-import { ComposePage, type ComposeValues, LoginPage, MailPage, quoteReply, SettingsPage } from "./ui";
+import { replyAllCc, replyDefaults, SendBody, SendError, sendMail } from "./send";
+import {
+  ComposePage,
+  type ComposeValues,
+  type Flash,
+  fullDate,
+  label,
+  LoginPage,
+  MailPage,
+  namesOf,
+  quoteReply,
+  SettingsPage,
+  type View,
+} from "./ui";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -30,6 +53,7 @@ app.use(
     contentSecurityPolicy: {
       defaultSrc: ["'none'"],
       scriptSrc: ["'self'"],
+      connectSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       imgSrc: ["https:", "data:"],
       formAction: ["'self'"],
@@ -55,29 +79,56 @@ app.post("/logout", (c) => {
 app.get("/pico.css", (c) =>
   c.body(pico, 200, { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=86400" }),
 );
-const timeJs = `const f=(o)=>new Intl.DateTimeFormat(undefined,o);
-const full=f({dateStyle:"medium",timeStyle:"short"}),hm=f({hour:"2-digit",minute:"2-digit"}),md=f({month:"short",day:"numeric"});
-for(const t of document.querySelectorAll("time[datetime]")){const d=new Date(t.dateTime);t.title=full.format(d);
-t.textContent=t.hasAttribute("data-long")?full.format(d):d.toDateString()===new Date().toDateString()?hm.format(d):md.format(d)}`;
-app.get("/time.js", (c) =>
-  c.body(timeJs, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400" }),
+app.get("/app.js", (c) =>
+  c.body(appJs, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" }),
 );
 app.route("/api", api);
 app.route("/mcp", mcp);
 
 app.use("/*", requireSession);
-const listView = async (c: Context<{ Bindings: Env }>, folder: Folder, q?: string) => {
+
+const FLASH_OPTS = { path: "/", httpOnly: true, secure: true, sameSite: "Lax" } as const;
+const flash = (c: Context<{ Bindings: Env }>, f: Flash) =>
+  setSignedCookie(c, "flash", JSON.stringify(f), c.env.SESSION_SECRET, { ...FLASH_OPTS, maxAge: 60 });
+const takeFlash = async (c: Context<{ Bindings: Env }>): Promise<Flash | undefined> => {
+  const raw = await getSignedCookie(c, c.env.SESSION_SECRET, "flash");
+  if (!raw) return;
+  deleteCookie(c, "flash", FLASH_OPTS);
+  return JSON.parse(raw);
+};
+const plural = (n: number, what = "message") => `${n} ${what}${n === 1 ? "" : "s"}`;
+const moved = (to: Folder) => (to === "archive" ? "archived" : `moved to ${label(to)}`);
+const backTo = (back: unknown, fallback: string) =>
+  typeof back === "string" && back.startsWith("/") && !back.startsWith("//") ? back : fallback;
+const byFolder = (rows: { id: string; folder: Folder }[]) => {
+  const undo: Partial<Record<Folder, string[]>> = {};
+  for (const r of rows) (undo[r.folder] ??= []).push(r.id);
+  return undo;
+};
+
+const isView = (v: string | undefined): v is View => v === "starred" || v === "drafts" || FOLDERS.includes(v as Folder);
+const listView = async (c: Context<{ Bindings: Env }>, view: View, q?: string) => {
   const cursor = Number(c.req.query("cursor")) || undefined;
-  const [list, counts] = await Promise.all([
-    listMessages(c.env, { folder: q ? undefined : folder, q, before: cursor }),
+  const drafts = !q && view === "drafts";
+  const [list, counts, flash, draftRows] = await Promise.all([
+    drafts
+      ? { messages: [], cursor: null }
+      : listMessages(c.env, {
+          folder: q || view === "starred" ? undefined : (view as Folder),
+          starred: !q && view === "starred",
+          q,
+          before: cursor,
+        }),
     unreadCounts(c.env),
+    takeFlash(c),
+    drafts ? listDrafts(c.env) : undefined,
   ]);
-  return { folder, q, counts, ...list };
+  return { folder: view, q, counts, flash, drafts: draftRows, ...list };
 };
 app.get("/", async (c) => {
-  const asked = c.req.query("folder") as Folder;
+  const asked = c.req.query("folder");
   const q = c.req.query("q")?.trim() || undefined;
-  return c.html(<MailPage {...await listView(c, FOLDERS.includes(asked) ? asked : "inbox", q)} />);
+  return c.html(<MailPage {...await listView(c, isView(asked) ? asked : "inbox", q)} />);
 });
 app.get("/m/:id", async (c) => {
   const m = await openMessage(c.env, c.req.param("id"));
@@ -87,59 +138,177 @@ app.get("/m/:id", async (c) => {
     listAttachments(c.env, m.id),
     listThread(c.env, m),
   ]);
-  return c.html(<MailPage {...view} open={{ m, attachments, thread, images: c.req.query("images") === "1" }} />);
+  const open = { m, attachments, thread, images: c.req.query("images") === "1", replyAll: replyAllCc(c.env, m).length > 0 };
+  return c.html(<MailPage {...view} open={open} />);
 });
 app.post("/m/:id/move", async (c) => {
   const { folder } = await c.req.parseBody();
-  const id = c.req.param("id");
-  const before = await getMessage(c.env, id);
+  const to = z.enum(FOLDERS).parse(folder);
+  const before = await getMessage(c.env, c.req.param("id"));
   if (!before) return c.notFound();
-  await updateMessage(c.env, id, { folder: z.enum(FOLDERS).parse(folder) });
+  await updateMessage(c.env, before.id, { folder: to });
+  const text = to === "archive" ? "Archived." : `Moved to ${label(to)}.`;
+  await flash(c, { text, undo: { [before.folder]: [before.id] } });
   return c.redirect(`/?folder=${before.folder}`, 303);
 });
 app.post("/m/:id/unread", async (c) => {
   const m = await updateMessage(c.env, c.req.param("id"), { is_read: false });
-  return m ? c.redirect(`/?folder=${m.folder}`, 303) : c.notFound();
+  if (!m) return c.notFound();
+  await flash(c, { text: "Marked as unread." });
+  return c.redirect(`/?folder=${m.folder}`, 303);
+});
+app.post("/m/:id/star", async (c) => {
+  const id = c.req.param("id");
+  return (await toggleStar(c.env, id)) ? c.redirect(`/m/${id}`, 303) : c.notFound();
 });
 app.post("/m/:id/delete", async (c) => {
   const m = await getMessage(c.env, c.req.param("id"));
   if (!m) return c.notFound();
   if (m.folder !== "trash") return c.text("Move the message to Trash before deleting it forever.", 409);
   await deleteMessage(c.env, m.id);
+  await flash(c, { text: "Deleted forever." });
   return c.redirect("/?folder=trash", 303);
 });
 
+const BulkAction = z.enum(["archive", "trash", "inbox", "read", "unread", "star", "unstar", "delete"]);
+app.post("/bulk", async (c) => {
+  const body = await c.req.parseBody({ all: true });
+  const ids = z.array(z.string()).min(1).max(100).parse([body.id ?? []].flat());
+  const action = BulkAction.parse(body.action);
+  const back = backTo(body.back, "/");
+  const n = plural(ids.length);
+  if (action === "archive" || action === "trash" || action === "inbox") {
+    const before = await foldersOf(c.env, ids);
+    await updateMany(c.env, ids, { folder: action });
+    await flash(c, { text: `${n} ${moved(action)}.`, undo: byFolder(before) });
+  } else if (action === "delete") {
+    const inTrash = (await foldersOf(c.env, ids)).filter((r) => r.folder === "trash");
+    for (const r of inTrash) await deleteMessage(c.env, r.id);
+    await flash(c, { text: `${plural(inTrash.length)} deleted forever.` });
+  } else {
+    const change = action === "read" || action === "unread" ? { is_read: action === "read" } : { is_starred: action === "star" };
+    await updateMany(c.env, ids, change);
+    await flash(c, { text: `${n} ${action === "read" || action === "unread" ? `marked as ${action}` : `${action}red`}.` });
+  }
+  return c.redirect(back, 303);
+});
+app.post("/restore", async (c) => {
+  const body = await c.req.parseBody({ all: true });
+  const pairs = [body.restore ?? []].flat().map((r) => z.string().parse(r).split(":"));
+  const groups: Partial<Record<Folder, string[]>> = {};
+  for (const [id, folder] of pairs) (groups[z.enum(FOLDERS).parse(folder)] ??= []).push(id);
+  for (const [folder, ids] of Object.entries(groups)) await updateMany(c.env, ids, { folder: folder as Folder });
+  await flash(c, { text: "Undone." });
+  return c.redirect(backTo(body.back, `/?folder=${pairs[0]?.[1] ?? "inbox"}`), 303);
+});
+app.post("/trash/empty", async (c) => {
+  const n = await emptyTrash(c.env);
+  await flash(c, { text: `Trash emptied: ${plural(n)} deleted forever.` });
+  return c.redirect("/?folder=trash", 303);
+});
+
+const forwardBody = (m: Message) =>
+  `\n\n---------- Forwarded message ----------\nFrom: ${m.from_name ? `${m.from_name} <${m.from_addr}>` : m.from_addr}\n` +
+  `Date: ${fullDate(m.created_at)}\nSubject: ${m.subject}\nTo: ${namesOf(m.to_json)}\n\n${m.text ?? m.snippet}`;
+
+const composeValues = (f: Record<string, unknown>): ComposeValues => {
+  const str = (k: string, max = 10_000) => z.string().max(max).catch("").parse(f[k] ?? "");
+  return {
+    draft: z.uuid().optional().catch(undefined).parse(f.draft || undefined),
+    from: str("from", 320),
+    to: str("to"),
+    cc: str("cc"),
+    bcc: str("bcc"),
+    subject: str("subject", 998),
+    text: z.string().max(500_000).parse(f.text ?? ""),
+    reply: str("reply", 64) || undefined,
+    forwardsFiles: f.forwards === "1",
+  };
+};
+
 app.get("/compose", async (c) => {
-  const parent = c.req.query("reply") ? await getMessage(c.env, c.req.query("reply")!) : null;
-  const d = parent ? replyDefaults(c.env, parent) : { from: `hello@${c.env.DOMAIN}`, to: [], subject: "" };
-  const values = { from: d.from, to: d.to.join(", "), cc: "", subject: d.subject, text: parent ? quoteReply(parent) : "", reply: parent?.id };
-  return c.html(<ComposePage domain={c.env.DOMAIN} counts={await unreadCounts(c.env)} values={values} />);
+  const saved = c.req.query("draft") ? await getDraft(c.env, c.req.query("draft")!) : null;
+  if (saved) {
+    const values: ComposeValues = {
+      draft: saved.id,
+      from: saved.from_addr,
+      to: saved.to_list,
+      cc: saved.cc_list,
+      bcc: saved.bcc_list,
+      subject: saved.subject,
+      text: saved.text,
+      reply: saved.reply_to ?? undefined,
+      forwardsFiles: !!saved.forwards_files,
+    };
+    const [counts, f] = await Promise.all([unreadCounts(c.env), takeFlash(c)]);
+    return c.html(<ComposePage domain={c.env.DOMAIN} counts={counts} values={values} flash={f} />);
+  }
+  const [reply, forward] = await Promise.all(
+    [c.req.query("reply"), c.req.query("forward")].map((id) => (id ? getMessage(c.env, id) : null)),
+  );
+  let values: ComposeValues = { from: `hello@${c.env.DOMAIN}`, to: "", cc: "", bcc: "", subject: "", text: "" };
+  if (reply) {
+    const d = replyDefaults(c.env, reply);
+    const cc = c.req.query("all") ? replyAllCc(c.env, reply) : [];
+    values = { ...values, from: d.from, to: d.to.join(", "), cc: cc.join(", "), subject: d.subject, text: quoteReply(reply), reply: reply.id };
+  } else if (forward) {
+    const subject = /^fwd?:/i.test(forward.subject) ? forward.subject : `Fwd: ${forward.subject}`;
+    values = { ...values, from: replyDefaults(c.env, forward).from, subject, text: forwardBody(forward), forwardsFiles: !!forward.has_attachments };
+  }
+  const [counts, f] = await Promise.all([unreadCounts(c.env), takeFlash(c)]);
+  return c.html(<ComposePage domain={c.env.DOMAIN} counts={counts} values={values} flash={f} />);
 });
 app.post("/compose", async (c) => {
-  const f = (await c.req.parseBody()) as Record<string, string>;
-  const values: ComposeValues = { from: f.from ?? "", to: f.to ?? "", cc: f.cc ?? "", subject: f.subject ?? "", text: f.text ?? "", reply: f.reply || undefined };
+  const f = await c.req.parseBody();
+  const values = composeValues(f);
+  if (f.intent === "save") {
+    const id = await saveDraft(c.env, values);
+    await flash(c, { text: "Draft saved." });
+    return c.redirect(`/compose?draft=${id}`, 303);
+  }
   const list = (s: string) => s.split(",").map((a) => a.trim()).filter(Boolean);
+  let sentId: string;
   try {
     const parent = values.reply ? await getMessage(c.env, values.reply) : undefined;
-    const mail = SendBody.parse({ ...values, to: list(values.to), cc: list(values.cc), reply: undefined });
-    await sendMail(c.env, mail, parent ?? undefined);
+    const mail = SendBody.parse({ ...values, to: list(values.to), cc: list(values.cc), bcc: list(values.bcc), reply: undefined });
+    sentId = await sendMail(c.env, mail, parent ?? undefined);
   } catch (e) {
     const page = (error: string) => <ComposePage domain={c.env.DOMAIN} counts={{}} values={values} error={error} />;
     if (e instanceof z.ZodError) return c.html(page("Check the addresses. Each one must be a full email address."), 400);
     if (e instanceof SendError) return c.html(page(`Not sent: ${e.message}`), e.status);
     throw e;
   }
-  return c.redirect("/?folder=sent", 303);
+  if (values.draft) await deleteDraft(c.env, values.draft);
+  await flash(c, { text: "Message sent.", view: `/m/${sentId}` });
+  return c.redirect(values.reply ? `/m/${values.reply}` : "/", 303);
+});
+app.post("/drafts", async (c) => c.json({ id: await saveDraft(c.env, composeValues(await c.req.parseBody())) }));
+app.post("/drafts/discard", async (c) => {
+  const values = composeValues(await c.req.parseBody());
+  if (values.draft) await deleteDraft(c.env, values.draft);
+  await flash(c, { text: "Draft discarded." });
+  return c.redirect(values.reply ? `/m/${values.reply}` : "/", 303);
 });
 
-app.get("/settings", async (c) => c.html(<SettingsPage counts={await unreadCounts(c.env)} keys={await listKeys(c.env)} />));
+const FLASH = { path: "/settings", httpOnly: true, secure: true, sameSite: "Strict" } as const;
+app.get("/settings", async (c) => {
+  const newKey = (await getSignedCookie(c, c.env.SESSION_SECRET, "newkey")) || undefined;
+  if (newKey) {
+    deleteCookie(c, "newkey", FLASH);
+    c.header("cache-control", "no-store");
+  }
+  const [counts, keys, f] = await Promise.all([unreadCounts(c.env), listKeys(c.env), takeFlash(c)]);
+  return c.html(<SettingsPage counts={counts} keys={keys} newKey={newKey} flash={f} />);
+});
 app.post("/settings/keys", async (c) => {
   const { name } = await c.req.parseBody();
   const { key } = await createKey(c.env, z.string().min(1).max(100).parse(name));
-  return c.html(<SettingsPage counts={await unreadCounts(c.env)} keys={await listKeys(c.env)} newKey={key} />, 201);
+  await setSignedCookie(c, "newkey", key, c.env.SESSION_SECRET, { ...FLASH, maxAge: 60 });
+  return c.redirect("/settings", 303);
 });
 app.post("/settings/keys/:id/delete", async (c) => {
   await deleteKey(c.env, c.req.param("id"));
+  await flash(c, { text: "Key revoked. Apps using it can no longer connect." });
   return c.redirect("/settings", 303);
 });
 

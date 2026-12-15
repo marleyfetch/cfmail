@@ -33,7 +33,13 @@ const SUMMARY = `id, folder, thread_id, from_addr, from_name, to_json, subject, 
 
 export async function listMessages(
   env: Env,
-  { folder, q, before, limit = 50 }: { folder?: Folder; q?: string; before?: number; limit?: number },
+  {
+    folder,
+    q,
+    before,
+    starred = false,
+    limit = 50,
+  }: { folder?: Folder; q?: string; before?: number; starred?: boolean; limit?: number },
 ) {
   const like = q ? `%${q.replace(/[\\%_]/g, (ch) => "\\" + ch)}%` : null;
   const { results } = await env.DB.prepare(
@@ -42,9 +48,10 @@ export async function listMessages(
        AND (?2 IS NULL OR subject LIKE ?2 ESCAPE '\\' OR from_addr LIKE ?2 ESCAPE '\\'
             OR from_name LIKE ?2 ESCAPE '\\' OR snippet LIKE ?2 ESCAPE '\\')
        AND (?3 IS NULL OR created_at < ?3)
+       AND (?5 = 0 OR (is_starred = 1 AND folder <> 'trash'))
      ORDER BY created_at DESC LIMIT ?4`,
   )
-    .bind(folder ?? null, like, before ?? null, limit + 1)
+    .bind(folder ?? null, like, before ?? null, limit + 1, starred ? 1 : 0)
     .all<MessageSummary>();
   const more = results.length > limit;
   const messages = results.slice(0, limit);
@@ -100,12 +107,11 @@ export const getAttachment = (env: Env, id: string) =>
 export const unreadCounts = async (env: Env) =>
   Object.fromEntries(
     (
-      await env.DB.prepare("SELECT folder, COUNT(*) AS n FROM messages WHERE is_read = 0 GROUP BY folder").all<{
-        folder: Folder;
-        n: number;
-      }>()
+      await env.DB.prepare(
+        "SELECT folder, COUNT(*) AS n FROM messages WHERE is_read = 0 GROUP BY folder UNION ALL SELECT 'drafts', COUNT(*) FROM drafts",
+      ).all<{ folder: Folder | "drafts"; n: number }>()
     ).results.map((r) => [r.folder, r.n]),
-  ) as Partial<Record<Folder, number>>;
+  ) as Partial<Record<Folder | "drafts", number>>;
 
 export const listThread = async (env: Env, m: Message) =>
   (
@@ -115,3 +121,68 @@ export const listThread = async (env: Env, m: Message) =>
       .bind(m.thread_id, m.id)
       .all<MessageSummary>()
   ).results;
+
+const idList = (ids: string[]) => JSON.stringify(ids);
+
+export const foldersOf = async (env: Env, ids: string[]) =>
+  (
+    await env.DB.prepare("SELECT id, folder FROM messages WHERE id IN (SELECT value FROM json_each(?))")
+      .bind(idList(ids))
+      .all<{ id: string; folder: Folder }>()
+  ).results;
+
+export const updateMany = (env: Env, ids: string[], change: { is_read?: boolean; is_starred?: boolean; folder?: Folder }) =>
+  env.DB.prepare(
+    `UPDATE messages SET is_read = COALESCE(?2, is_read), is_starred = COALESCE(?3, is_starred),
+       folder = COALESCE(?4, folder)
+     WHERE id IN (SELECT value FROM json_each(?1))`,
+  )
+    .bind(idList(ids), change.is_read ?? null, change.is_starred ?? null, change.folder ?? null)
+    .run();
+
+export const toggleStar = (env: Env, id: string) =>
+  env.DB.prepare("UPDATE messages SET is_starred = 1 - is_starred WHERE id = ? RETURNING is_starred")
+    .bind(id)
+    .first<{ is_starred: number }>();
+
+export async function emptyTrash(env: Env) {
+  const [files, messages] = await env.DB.batch<{ key: string }>([
+    env.DB.prepare(
+      "DELETE FROM attachments WHERE message_id IN (SELECT id FROM messages WHERE folder = 'trash') RETURNING r2_key AS key",
+    ),
+    env.DB.prepare("DELETE FROM messages WHERE folder = 'trash' RETURNING raw_key AS key"),
+  ]);
+  const keys = [...files.results, ...messages.results].map((r) => r.key);
+  for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
+  return messages.results.length;
+}
+
+export type Draft = {
+  id: string;
+  from_addr: string;
+  to_list: string;
+  cc_list: string;
+  bcc_list: string;
+  subject: string;
+  text: string;
+  reply_to: string | null;
+  forwards_files: number;
+  updated_at: number;
+};
+export type DraftInput = { draft?: string; from: string; to: string; cc: string; bcc: string; subject: string; text: string; reply?: string; forwardsFiles?: boolean };
+
+export const saveDraft = async (env: Env, d: DraftInput) =>
+  (await env.DB.prepare(
+    `INSERT INTO drafts (id, from_addr, to_list, cc_list, bcc_list, subject, text, reply_to, forwards_files, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+     ON CONFLICT (id) DO UPDATE SET from_addr = ?2, to_list = ?3, cc_list = ?4, bcc_list = ?5, subject = ?6, text = ?7,
+       reply_to = ?8, forwards_files = ?9, updated_at = ?10
+     RETURNING id`,
+  )
+    .bind(d.draft || crypto.randomUUID(), d.from, d.to, d.cc, d.bcc, d.subject, d.text, d.reply ?? null, d.forwardsFiles ? 1 : 0, Date.now())
+    .first<{ id: string }>())!.id;
+
+export const getDraft = (env: Env, id: string) => env.DB.prepare("SELECT * FROM drafts WHERE id = ?").bind(id).first<Draft>();
+export const listDrafts = async (env: Env) =>
+  (await env.DB.prepare("SELECT * FROM drafts ORDER BY updated_at DESC LIMIT 200").all<Draft>()).results;
+export const deleteDraft = (env: Env, id: string) => env.DB.prepare("DELETE FROM drafts WHERE id = ?").bind(id).run();

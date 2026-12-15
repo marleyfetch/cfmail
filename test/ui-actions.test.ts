@@ -27,7 +27,7 @@ it("sends a composed message and shows it in sent", async () => {
   });
 
   expect(res.status).toBe(303);
-  expect(res.headers.get("location")).toBe("/?folder=sent");
+  expect(res.headers.get("location")).toBe("/");
   expect(send.mock.calls[0][0]).toMatchObject({ to: ["ana@example.org", "bob@example.org"], subject: "Team lunch" });
   expect(await page("/?folder=sent")).toContain("Team lunch");
 });
@@ -78,8 +78,14 @@ ok
 });
 
 it("creates an API key, shows it once, and deletes it", async () => {
-  const created = await (await form("/settings/keys", { name: "laptop" })).text();
-  const key = created.match(/cfm_[0-9a-f]{48}/)![0];
+  const res = await form("/settings/keys", { name: "laptop" });
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/settings");
+  const flash = res.headers.get("set-cookie")!.split(";")[0];
+
+  const shown = await call("/settings", { headers: { cookie: `${await sessionCookie()}; ${flash}` } });
+  const key = (await shown.text()).match(/cfm_[0-9a-f]{48}/)![0];
+  expect(shown.headers.get("set-cookie")).toMatch(/^newkey=;.*Max-Age=0/);
 
   const settings = await page("/settings");
   expect(settings).toContain("laptop");
@@ -122,9 +128,10 @@ it("serves the stylesheet from the worker", async () => {
 it("loads a same-origin script that shows times in the browser's timezone", async () => {
   const res = await call("/", { headers: { cookie: await sessionCookie() } });
   expect(res.headers.get("content-security-policy")).toContain("script-src 'self'");
-  expect(await res.text()).toMatch(/<script src="\/time.js" defer/);
+  expect(res.headers.get("content-security-policy")).toContain("connect-src 'self'");
+  expect(await res.text()).toMatch(/<script src="\/app.js\?v=\w+" defer/);
 
-  const js = await call("/time.js");
+  const js = await call("/app.js");
   expect(js.headers.get("content-type")).toContain("javascript");
   expect(await js.text()).toContain("Intl.DateTimeFormat");
 });

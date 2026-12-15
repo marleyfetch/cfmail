@@ -1,10 +1,12 @@
 import type { Child } from "hono/jsx";
-import { type Attachment, FOLDERS, type Folder, type Message, type MessageSummary } from "./db";
+import { appJsVersion } from "./app-js";
+import { type Attachment, type Draft, type Folder, type Message, type MessageSummary } from "./db";
 
 const css = `
 :root:not([data-theme]){
  --paper:#fafbfc;--surface:#fff;--ink:#1c2230;--slate:#5b6475;--rule:#e3e6eb;
- --accent:#0d6b6b;--accent-hover:#0a5656;--accent-ink:#fff;--accent-wash:#e4f1f0;--danger:#a3262f;
+ --accent:#0d6b6b;--accent-hover:#0a5656;--accent-ink:#fff;--accent-wash:#e4f1f0;--danger:#a3262f;--danger-ink:#fff;
+ --toast-action:#8fdcd6;--star:#c48a00;
  --serif:Charter,"Bitstream Charter","Sitka Text",Cambria,"Iowan Old Style",Georgia,serif;
  --pico-font-size:15px;--pico-line-height:1.45;
  --pico-background-color:var(--paper);--pico-color:var(--ink);--pico-muted-color:var(--slate);
@@ -17,7 +19,8 @@ const css = `
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme]){
  --paper:#14181e;--surface:#1a1f27;--ink:#e6e8ec;--slate:#98a1b2;--rule:#2a303b;
- --accent:#4fb3ad;--accent-hover:#6cc6c0;--accent-ink:#0b1a1a;--accent-wash:#1a2e2e;--danger:#f08a91;
+ --accent:#4fb3ad;--accent-hover:#6cc6c0;--accent-ink:#0b1a1a;--accent-wash:#1a2e2e;--danger:#f08a91;--danger-ink:#2a0d10;
+ --toast-action:#0d6b6b;--star:#f2c14e;
 }}
 html,body{height:100%}
 body{margin:0;display:grid;grid-template:"top" auto "nav" auto "list" 1fr/1fr;height:100dvh;overflow:hidden}
@@ -43,21 +46,40 @@ nav.nav li a[aria-current]{background:var(--accent-wash);color:var(--accent);fon
 .nav .count{font-size:.8rem;font-weight:650;color:var(--accent)}
 nav.nav hr{display:none}
 .list{grid-area:list;margin:0;display:flex;flex-direction:column;background:var(--surface);min-height:0;min-width:0}
-.list h1{font-size:1rem;margin:0;padding:.75rem 1rem;border-bottom:1px solid var(--rule)}
+.list .head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:3rem;padding:.4rem .6rem .4rem 1rem;border-bottom:1px solid var(--rule)}
+.list h1{font-size:1rem;margin:0}
+.list:has(.picked ol :checked) .head{display:none}
+form.picked{display:flex;flex-direction:column;flex:1;min-height:0;margin:0;counter-reset:sel}
 .list ol{list-style:none;padding:0;margin:0;overflow-y:auto;flex:1}
-.list li{list-style:none;margin:0;padding:0;border-bottom:1px solid var(--rule)}
-.list li a{display:grid;grid-template-columns:2.25rem 1fr auto;column-gap:.7rem;padding:.7rem 1rem .75rem .85rem;color:var(--ink);text-decoration:none;border-left:3px solid transparent}
-.list li a:hover{background:color-mix(in srgb,var(--accent-wash) 55%,transparent)}
-.list li a[aria-current]{background:var(--accent-wash)}
-.list .avatar{grid-row:span 3}
+.list li{list-style:none;margin:0;padding:0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:3.15rem 1fr;border-left:3px solid transparent}
+.list li:hover{background:color-mix(in srgb,var(--accent-wash) 55%,transparent)}
+.list li:has(a[aria-current]),.list li:has(:checked){background:var(--accent-wash)}
+.pick{display:grid;place-items:center;align-self:start;margin:0;padding:.7rem 0 0 .4rem;cursor:pointer}
+.pick>*{grid-area:1/1}
+.pick input[type=checkbox]{margin:0;width:1.2rem;height:1.2rem;opacity:0}
+.pick input:checked{counter-increment:sel}
+.list li:hover .pick input,.pick:focus-within input,.picked:has(ol :checked) .pick input{opacity:1}
+.list li:hover .pick .avatar,.pick:focus-within .avatar,.picked:has(ol :checked) .pick .avatar{visibility:hidden}
+.list li a{display:grid;grid-template-columns:1fr auto;column-gap:.6rem;padding:.7rem 1rem .75rem .35rem;color:var(--ink);text-decoration:none;min-width:0}
 .list .who,.list .subj,.list .snip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.list .subj,.list .snip{grid-column:2/4}
+.list .subj,.list .snip{grid-column:1/3}
 .list .snip{color:var(--slate);font-size:.875rem}
-.list time{font-size:.8rem;color:var(--slate);align-self:baseline}
-.list .unread a{border-left-color:var(--accent)}
+.list .meta{display:flex;align-items:center;gap:.35rem;color:var(--slate)}
+.list time{font-size:.8rem;color:var(--slate)}
+.list .starred{color:var(--star);font-size:.85rem}
+.list li.unread{border-left-color:var(--accent)}
 .list .unread .who,.list .unread .subj{font-weight:700}
 .list .unread time{color:var(--accent);font-weight:650}
-.list li a.more{display:block;padding:.85rem 1rem;text-align:center;color:var(--accent)}
+.list li.more{display:block}
+.drafts li{grid-template-columns:1fr}
+.drafts li a{padding-left:1rem}
+.send .saved{color:var(--slate);font-size:.85rem}
+.list li.more a{display:block;padding:.85rem 1rem;text-align:center;color:var(--accent)}
+.bulk{display:none;order:-1;flex-wrap:wrap;align-items:center;gap:.35rem;min-height:3rem;padding:.4rem .6rem .4rem 1rem;border-bottom:1px solid var(--rule);background:var(--surface)}
+.picked:has(ol :checked) .bulk{display:flex}
+.bulk .n::after{content:counter(sel) " selected";font-weight:650;margin-right:.4rem}
+.bulk input.all{margin:0 .25rem 0 0}
+.bulk button{width:auto;margin:0;padding:.35rem .7rem;font-size:.875rem}
 .avatar{display:inline-grid;place-items:center;width:2.25rem;height:2.25rem;border-radius:50%;font-size:.78rem;font-weight:700;
  background:hsl(var(--h) 45% 88%);color:hsl(var(--h) 45% 26%)}
 @media (prefers-color-scheme:dark){.avatar{background:hsl(var(--h) 30% 24%);color:hsl(var(--h) 55% 82%)}}
@@ -65,16 +87,37 @@ nav.nav hr{display:none}
 .read{grid-area:read;overflow-y:auto;min-width:0;padding:1rem}
 article.read{margin:0;border-radius:0;box-shadow:none;background:none}
 .read .back{display:inline-block;margin-bottom:.75rem}
-.read h2{font-family:var(--serif);font-size:1.4rem;line-height:1.25;font-weight:600;margin:0 0 1rem;max-width:40ch;letter-spacing:-.005em}
+.subject{display:flex;align-items:flex-start;gap:.5rem;margin-bottom:1rem}
+.subject form{margin:0}
+.read h2{flex:1;font-family:var(--serif);font-size:1.4rem;line-height:1.25;font-weight:600;margin:0;max-width:40ch;letter-spacing:-.005em}
+button.star{background:none;border:0;padding:.15rem .35rem;margin:0;width:auto;font-size:1.4rem;line-height:1;color:var(--slate)}
+button.star.on{color:var(--star)}
+button.star:hover{background:var(--accent-wash)}
 .from{display:grid;grid-template-columns:2.25rem 1fr auto;gap:.1rem .75rem;align-items:center;margin-bottom:1rem}
 .from .avatar{grid-row:span 2}
 .from p{margin:0;min-width:0;overflow-wrap:anywhere}
 .from small{color:var(--slate)}
 .from time{color:var(--slate);font-size:.8rem}
-.tools{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1.25rem;padding-bottom:1rem;border-bottom:1px solid var(--rule)}
+.tools{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;margin:0 0 1.25rem;padding-bottom:1rem;border-bottom:1px solid var(--rule)}
+.tools .respond,.tools .file{display:flex;flex-wrap:wrap;gap:.4rem}
 .tools form{margin:0}
 .tools a[role=button],.tools button{margin:0;padding:.45rem .85rem;font-size:.9rem;width:auto}
-.tools .danger{color:var(--danger);border-color:currentColor}
+.danger:not(.outline):not(.quiet){background:var(--danger);border-color:var(--danger);color:var(--danger-ink)}
+.outline.danger{color:var(--danger);border-color:currentColor;background:none}
+.quiet.danger{color:var(--danger)}
+.confirm{margin:auto;width:min(26rem,calc(100% - 2rem));padding:1.25rem 1.25rem 1rem;border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);box-shadow:0 20px 60px rgb(0 0 0/.28)}
+.confirm::backdrop{background:rgb(12 16 22/.45)}
+.confirm h2{font-family:inherit;font-size:1.1rem;font-weight:650;margin:0 0 .5rem;max-width:none}
+.confirm p{margin:0 0 1.1rem;color:var(--slate);font-size:.95rem}
+.confirm .actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:.5rem}
+.confirm form{margin:0}
+.confirm button,.confirm a[role=button]{width:auto;margin:0;padding:.5rem 1rem}
+.toast{position:fixed;z-index:10;left:50%;bottom:1rem;transform:translateX(-50%);display:flex;align-items:center;gap:.75rem;width:max-content;max-width:calc(100% - 2rem);padding:.55rem .5rem .55rem 1rem;border-radius:8px;background:var(--ink);color:var(--paper);box-shadow:0 8px 28px rgb(0 0 0/.22);font-size:.92rem;animation:toast 10s forwards}
+.toast:hover,.toast:focus-within{animation-play-state:paused}
+.toast form{margin:0}
+.toast a,.toast button{background:none;border:0;margin:0;padding:.3rem .55rem;width:auto;font-size:inherit;font-weight:650;color:var(--toast-action);text-decoration:none}
+@keyframes toast{0%{opacity:0;translate:0 .5rem}3%,92%{opacity:1;translate:0}100%{opacity:0;visibility:hidden}}
+@media (prefers-reduced-motion:reduce){.toast{animation:none}}
 .notice{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;font-size:.875rem;color:var(--ink);background:var(--accent-wash);padding:.5rem .8rem;border-radius:var(--pico-border-radius);margin-bottom:1rem}
 .notice a{font-weight:650}
 .thread{margin:0 0 1.25rem;padding:0;list-style:none;border:1px solid var(--rule);border-radius:var(--pico-border-radius)}
@@ -114,6 +157,7 @@ code.key{word-break:break-all}
  .read .back{display:none}
  .read h2{font-size:1.65rem}
  .top{gap:1rem;padding:.55rem 1rem}
+ .toast{left:1.25rem;transform:none}
  main.main{padding:1.5rem 2rem}
 }
 @media (min-width:1100px){
@@ -137,21 +181,21 @@ const short = (ms: number) =>
   new Date(ms).toDateString() === new Date().toDateString()
     ? fmt(ms, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     : fmt(ms, { month: "short", day: "numeric" });
-const full = (ms: number) => fmt(ms, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }) + " UTC";
+export const fullDate = (ms: number) => fmt(ms, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" }) + " UTC";
 const Time = ({ ms, long }: { ms: number; long?: boolean }) => (
-  <time datetime={new Date(ms).toISOString()} title={full(ms)} data-long={long ? "" : undefined}>
-    {long ? full(ms) : short(ms)}
+  <time datetime={new Date(ms).toISOString()} title={fullDate(ms)} data-long={long ? "" : undefined}>
+    {long ? fullDate(ms) : short(ms)}
   </time>
 );
 
 type Person = { address: string; name: string };
 const people = (json: string) => JSON.parse(json) as Person[];
-const names = (json: string) => people(json).map((r) => r.name || r.address).join(", ");
-const label = (f: Folder) => f[0].toUpperCase() + f.slice(1);
+export const namesOf = (json: string) => people(json).map((r) => r.name || r.address).join(", ");
+export const label = (f: View) => f[0].toUpperCase() + f.slice(1);
 const display = (m: MessageSummary) => m.from_name || m.from_addr;
 const counterpart = (m: MessageSummary) =>
   m.folder === "sent"
-    ? { name: `To ${names(m.to_json)}`, address: people(m.to_json)[0]?.address ?? "" }
+    ? { name: `To ${namesOf(m.to_json)}`, address: people(m.to_json)[0]?.address ?? "" }
     : { name: display(m), address: m.from_addr };
 
 const Avatar = ({ name, address }: { name: string; address: string }) => {
@@ -165,7 +209,49 @@ const Avatar = ({ name, address }: { name: string; address: string }) => {
   );
 };
 
-type Counts = Partial<Record<Folder, number>>;
+type Counts = Partial<Record<Folder | "drafts", number>>;
+export type View = Folder | "starred" | "drafts";
+export type Flash = { text: string; undo?: Partial<Record<Folder, string[]>>; view?: string };
+const VIEWS: View[] = ["inbox", "starred", "drafts", "sent", "archive", "trash"];
+
+const Toast = ({ flash }: { flash?: Flash }) =>
+  flash ? (
+    <div class="toast" role="status">
+      <span>{flash.text}</span>
+      {flash.view && <a href={flash.view}>View message</a>}
+      {flash.undo && (
+        <form method="post" action="/restore">
+          {Object.entries(flash.undo).flatMap(([folder, ids]) =>
+            ids!.map((id) => <input type="hidden" name="restore" value={`${id}:${folder}`} />),
+          )}
+          <button type="submit">Undo</button>
+        </form>
+      )}
+    </div>
+  ) : null;
+
+const Confirm = ({ id, title, children, action }: { id: string; title: string; children: Child; action: Child }) => (
+  <div popover="auto" id={id} role="alertdialog" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`} class="confirm">
+    <h2 id={`${id}-t`}>{title}</h2>
+    <p id={`${id}-d`}>{children}</p>
+    <div class="actions">
+      <button type="button" class="secondary outline" popovertarget={id} popovertargetaction="hide" autofocus>
+        Cancel
+      </button>
+      {action}
+    </div>
+  </div>
+);
+const Ask = ({ id, label: text, class: cls }: { id: string; label: string; class?: string }) => (
+  <button type="button" class={cls ?? "outline danger"} popovertarget={id}>
+    {text}
+  </button>
+);
+const Clip = () => (
+  <svg class="clip" viewBox="0 0 16 16" width="14" height="14" role="img" aria-label="Has attachments">
+    <path d="M10.5 4.5 5.8 9.2a1.3 1.3 0 0 0 1.8 1.8l5-5a2.6 2.6 0 0 0-3.7-3.7l-5 5a3.9 3.9 0 0 0 5.5 5.5l4.2-4.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+  </svg>
+);
 
 const Page = ({ title, bodyClass, children }: { title: string; bodyClass?: string; children: Child }) => (
   <html lang="en">
@@ -176,13 +262,13 @@ const Page = ({ title, bodyClass, children }: { title: string; bodyClass?: strin
       <title>{title} · cfmail</title>
       <link rel="stylesheet" href="/pico.css" />
       <style dangerouslySetInnerHTML={{ __html: css }} />
-      <script src="/time.js" defer></script>
+      <script src={`/app.js?v=${appJsVersion}`} defer></script>
     </head>
     <body class={bodyClass}>{children}</body>
   </html>
 );
 
-const Chrome = ({ q, current, counts }: { q?: string; current?: Folder | "settings"; counts: Counts }) => (
+const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "settings"; counts: Counts; flash?: Flash }) => (
   <>
     <header class="top">
       <a class="brand" href="/">
@@ -202,14 +288,14 @@ const Chrome = ({ q, current, counts }: { q?: string; current?: Folder | "settin
         Compose
       </a>
       <ul>
-        {FOLDERS.map((f) => (
+        {VIEWS.map((f) => (
           <li>
             <a href={`/?folder=${f}`} aria-current={f === current ? "page" : undefined}>
               <span>{label(f)}</span>
-              {f !== "sent" && !!counts[f] && (
+              {f !== "sent" && f !== "starred" && !!counts[f] && (
                 <span class="count">
                   {counts[f]}
-                  <span class="sr"> unread</span>
+                  <span class="sr">{f === "drafts" ? " drafts" : " unread"}</span>
                 </span>
               )}
             </a>
@@ -225,6 +311,7 @@ const Chrome = ({ q, current, counts }: { q?: string; current?: Folder | "settin
         </li>
       </ul>
     </nav>
+    <Toast flash={flash} />
   </>
 );
 
@@ -258,16 +345,52 @@ const frameDoc = (html: string, images: boolean) =>
   html;
 const hasRemote = (html: string) => /(src|background)\s*=\s*["']?https?:|url\(\s*["']?https?:/i.test(html);
 
-type Open = { m: Message; attachments: Omit<Attachment, "r2_key">[]; thread: MessageSummary[]; images: boolean };
+type Open = {
+  m: Message;
+  attachments: Omit<Attachment, "r2_key">[];
+  thread: MessageSummary[];
+  images: boolean;
+  replyAll: boolean;
+};
 
-const Reader = ({ m, attachments, thread, images }: Open) => {
+const MoveButton = ({ id, to }: { id: string; to: Folder }) => (
+  <form method="post" action={`/m/${id}/move`}>
+    <input type="hidden" name="folder" value={to} />
+    <button
+      type="submit"
+      class="secondary outline"
+      accesskey={to === "archive" ? "e" : to === "trash" ? "#" : undefined}
+    >
+      {to === "inbox" ? "Move to Inbox" : to === "archive" ? "Archive" : "Trash"}
+    </button>
+  </form>
+);
+
+const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
   const subject = m.subject || "(no subject)";
+  const moves = (["inbox", "archive", "trash"] as const).filter(
+    (f) => f !== m.folder && !(f === "inbox" && m.folder === "sent"),
+  );
   return (
     <article class="read" aria-label={subject}>
       <a class="back" href={`/?folder=${m.folder}`}>
         ← {label(m.folder)}
       </a>
-      <h2>{subject}</h2>
+      <div class="subject">
+        <h2>{subject}</h2>
+        <form method="post" action={`/m/${m.id}/star`}>
+          <button
+            type="submit"
+            class={m.is_starred ? "star on" : "star"}
+            aria-pressed={m.is_starred ? "true" : "false"}
+            title={m.is_starred ? "Remove star" : "Star"}
+            accesskey="s"
+          >
+            <span aria-hidden="true">{m.is_starred ? "★" : "☆"}</span>
+            <span class="sr">Starred</span>
+          </button>
+        </form>
+      </div>
       <div class="from">
         <Avatar name={display(m)} address={m.from_addr} />
         <p>
@@ -275,42 +398,54 @@ const Reader = ({ m, attachments, thread, images }: Open) => {
         </p>
         <Time ms={m.created_at} long />
         <small style="grid-column:2/4">
-          to {names(m.to_json)}
-          {m.cc_json !== "[]" && <>, cc {names(m.cc_json)}</>}
+          to {namesOf(m.to_json)}
+          {m.cc_json !== "[]" && <>, cc {namesOf(m.cc_json)}</>}
         </small>
       </div>
       <div class="tools">
-        <a href={`/compose?reply=${m.id}`} role="button" accesskey="r">
-          Reply
-        </a>
-        {(["inbox", "archive", "trash"] as const)
-          .filter((f) => f !== m.folder && !(f === "inbox" && m.folder === "sent"))
-          .map((f) => (
-            <form method="post" action={`/m/${m.id}/move`}>
-              <input type="hidden" name="folder" value={f} />
-              <button
-                type="submit"
-                class="secondary outline"
-                accesskey={f === "archive" ? "e" : f === "trash" ? "#" : undefined}
-              >
-                {f === "inbox" ? "Move to Inbox" : label(f)}
+        <div class="respond">
+          <a href={`/compose?reply=${m.id}`} role="button" accesskey="r">
+            Reply
+          </a>
+          {replyAll && (
+            <a href={`/compose?reply=${m.id}&all=1`} role="button" class="secondary outline" accesskey="a">
+              Reply all
+            </a>
+          )}
+          <a href={`/compose?forward=${m.id}`} role="button" class="secondary outline" accesskey="f">
+            Forward
+          </a>
+        </div>
+        <div class="file">
+          {moves.map((to) => (
+            <MoveButton id={m.id} to={to} />
+          ))}
+          {m.folder !== "sent" && (
+            <form method="post" action={`/m/${m.id}/unread`}>
+              <button type="submit" class="secondary outline" accesskey="u">
+                Mark unread
               </button>
             </form>
-          ))}
-        {m.folder !== "sent" && (
-          <form method="post" action={`/m/${m.id}/unread`}>
-            <button type="submit" class="secondary outline" accesskey="u">
-              Mark unread
-            </button>
-          </form>
-        )}
-        {m.folder === "trash" && (
-          <form method="post" action={`/m/${m.id}/delete`}>
-            <button type="submit" class="outline danger">
-              Delete forever
-            </button>
-          </form>
-        )}
+          )}
+          {m.folder === "trash" && (
+            <>
+              <Ask id="delete-forever" label="Delete forever" />
+              <Confirm
+                id="delete-forever"
+                title="Delete this message forever?"
+                action={
+                  <form method="post" action={`/m/${m.id}/delete`}>
+                    <button type="submit" class="danger">
+                      Delete forever
+                    </button>
+                  </form>
+                }
+              >
+                It and its attachments are removed from storage. This can't be undone.
+              </Confirm>
+            </>
+          )}
+        </div>
       </div>
       {thread.length > 0 && (
         <ol class="thread" aria-label="Other messages in this conversation">
@@ -357,50 +492,150 @@ const Reader = ({ m, attachments, thread, images }: Open) => {
   );
 };
 
+const BULK: Record<View | "search", [string, string][]> = {
+  inbox: [["archive", "Archive"], ["trash", "Trash"], ["read", "Read"], ["unread", "Unread"], ["star", "Star"]],
+  starred: [["unstar", "Remove star"], ["archive", "Archive"], ["trash", "Trash"], ["read", "Read"]],
+  sent: [["trash", "Trash"], ["star", "Star"]],
+  archive: [["inbox", "Move to Inbox"], ["trash", "Trash"], ["read", "Read"], ["unread", "Unread"]],
+  trash: [["inbox", "Move to Inbox"]],
+  drafts: [],
+  search: [["archive", "Archive"], ["trash", "Trash"], ["read", "Read"], ["unread", "Unread"]],
+};
+
 type MailProps = {
-  folder: Folder;
+  folder: View;
   q?: string;
   counts: Counts;
+  flash?: Flash;
+  drafts?: Draft[];
   messages: MessageSummary[];
   cursor: string | null;
   open?: Open;
 };
 
-export const MailPage = ({ folder, q, counts, messages, cursor, open }: MailProps) => {
+export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, open }: MailProps) => {
   const heading = q ? `Results for “${q}”` : label(folder);
-  const older = q ? `/?q=${encodeURIComponent(q)}&cursor=${cursor}` : `/?folder=${folder}&cursor=${cursor}`;
+  const here = q ? `/?q=${encodeURIComponent(q)}` : `/?folder=${folder}`;
+  const unread = !q && folder !== "sent" && folder !== "starred" ? counts[folder] : 0;
+  const title = open ? open.m.subject || "(no subject)" : unread ? `${heading} (${unread})` : heading;
   return (
-    <Page title={open ? open.m.subject || "(no subject)" : heading} bodyClass={open ? "reading" : undefined}>
-      <Chrome q={q} current={q ? undefined : folder} counts={counts} />
+    <Page title={title} bodyClass={open ? "reading" : undefined}>
+      <Chrome q={q} current={q ? undefined : folder} counts={counts} flash={flash} />
       <section class="list" aria-label={heading}>
-        <h1>{heading}</h1>
-        {messages.length ? (
-          <ol>
-            {messages.map((m) => {
-              const who = counterpart(m);
-              return (
-                <li class={m.is_read ? undefined : "unread"}>
-                  <a href={`/m/${m.id}`} aria-current={open?.m.id === m.id ? "true" : undefined}>
-                    <Avatar {...who} />
-                    <span class="who">{who.name}</span>
-                    <Time ms={m.created_at} />
-                    <span class="subj">{m.subject || "(no subject)"}</span>
-                    <span class="snip">{m.snippet}</span>
+        <header class="head">
+          <h1>{heading}</h1>
+          {folder === "trash" && !q && messages.length > 0 && (
+            <>
+              <Ask id="empty-trash" label="Empty Trash" class="quiet danger" />
+              <Confirm
+                id="empty-trash"
+                title="Delete everything in Trash forever?"
+                action={
+                  <form method="post" action="/trash/empty">
+                    <button type="submit" class="danger">
+                      Empty Trash
+                    </button>
+                  </form>
+                }
+              >
+                Every message in Trash and its attachments are removed from storage. This can't be undone.
+              </Confirm>
+            </>
+          )}
+        </header>
+        {drafts ? (
+          drafts.length ? (
+            <ol class="drafts">
+              {drafts.map((d) => (
+                <li>
+                  <a href={`/compose?draft=${d.id}`}>
+                    <span class="who">{d.to_list ? `To ${d.to_list}` : "No recipients yet"}</span>
+                    <span class="meta">
+                      <Time ms={d.updated_at} />
+                    </span>
+                    <span class="subj">{d.subject || "(no subject)"}</span>
+                    <span class="snip">{d.text.replace(/\s+/g, " ").trim().slice(0, 160)}</span>
                   </a>
                 </li>
-              );
-            })}
-            {cursor && (
-              <li>
-                <a class="more" href={older}>
-                  Older messages
-                </a>
-              </li>
-            )}
-          </ol>
+              ))}
+            </ol>
+          ) : (
+            <p class="empty">No drafts. Anything you start writing is saved here.</p>
+          )
+        ) : messages.length ? (
+          <form id="bulk" method="post" action="/bulk" class="picked">
+            <input type="hidden" name="back" value={here} />
+            <ol>
+              {messages.map((m) => {
+                const who = counterpart(m);
+                const subject = m.subject || "(no subject)";
+                return (
+                  <li class={m.is_read ? undefined : "unread"}>
+                    <label class="pick">
+                      <input type="checkbox" name="id" value={m.id} aria-label={`Select: ${who.name}, ${subject}`} />
+                      <Avatar {...who} />
+                    </label>
+                    <a href={`/m/${m.id}`} aria-current={open?.m.id === m.id ? "true" : undefined}>
+                      <span class="who">{who.name}</span>
+                      <span class="meta">
+                        {!!m.is_starred && (
+                          <span class="starred" role="img" aria-label="Starred">
+                            ★
+                          </span>
+                        )}
+                        {!!m.has_attachments && <Clip />}
+                        <Time ms={m.created_at} />
+                      </span>
+                      <span class="subj">{subject}</span>
+                      <span class="snip">{m.snippet}</span>
+                    </a>
+                  </li>
+                );
+              })}
+              {cursor && (
+                <li class="more">
+                  <a href={`${here}&cursor=${cursor}`}>Older messages</a>
+                </li>
+              )}
+            </ol>
+            <div class="bulk" role="toolbar" aria-label="Selected messages">
+              <input type="checkbox" class="all" aria-label="Select all on this page" hidden />
+              <span class="n" aria-hidden="true" />
+              {BULK[q ? "search" : folder].map(([action, text]) => (
+                <button type="submit" name="action" value={action} class="secondary outline">
+                  {text}
+                </button>
+              ))}
+              {folder === "trash" && !q && (
+                <>
+                  <Ask id="delete-selected" label="Delete forever" />
+                  <Confirm
+                    id="delete-selected"
+                    title="Delete the selected messages forever?"
+                    action={
+                      <button type="submit" name="action" value="delete" class="danger">
+                        Delete forever
+                      </button>
+                    }
+                  >
+                    They and their attachments are removed from storage. This can't be undone.
+                  </Confirm>
+                </>
+              )}
+              <button type="reset" class="quiet">
+                Clear
+              </button>
+            </div>
+          </form>
         ) : (
           <p class="empty">
-            {q ? "No mail matches that search." : folder === "inbox" ? "Your inbox is empty." : `Nothing in ${label(folder)}.`}
+            {q
+              ? "No mail matches that search."
+              : folder === "inbox"
+                ? "Your inbox is empty."
+                : folder === "starred"
+                  ? "Star a message to keep it here."
+                  : `Nothing in ${label(folder)}.`}
           </p>
         )}
       </section>
@@ -414,77 +649,122 @@ export const MailPage = ({ folder, q, counts, messages, cursor, open }: MailProp
 };
 
 export const quoteReply = (m: Message) =>
-  `\n\nOn ${full(m.created_at)}, ${display(m)} wrote:\n` +
+  `\n\nOn ${fullDate(m.created_at)}, ${display(m)} wrote:\n` +
   (m.text ?? m.snippet)
     .trimEnd()
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
 
-export type ComposeValues = { from: string; to: string; cc: string; subject: string; text: string; reply?: string };
+export type ComposeValues = {
+  draft?: string;
+  from: string;
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  text: string;
+  reply?: string;
+  forwardsFiles?: boolean;
+};
 
 export const ComposePage = ({
   domain,
   counts,
   values,
   error,
+  flash,
 }: {
   domain: string;
   counts: Counts;
   values: ComposeValues;
   error?: string;
-}) => (
-  <Page title={values.reply ? "Reply" : "New message"} bodyClass="page">
-    <Chrome counts={counts} />
-    <main class="main">
-      <h1>{values.reply ? "Reply" : "New message"}</h1>
-      {error && (
-        <p class="alert" role="alert">
-          {error}
-        </p>
-      )}
-      <form method="post" action="/compose">
-        {values.reply && <input type="hidden" name="reply" value={values.reply} />}
-        <div class="envelope">
-          <label for="from">From</label>
-          <input
-            id="from"
-            name="from"
-            type="email"
-            value={values.from}
-            required
-            pattern={`.+@${domain.replace(/\./g, "\\.")}`}
-            title={`Any address @${domain}`}
-          />
-          <label for="to">To</label>
-          <input id="to" name="to" type="email" multiple value={values.to} required autofocus={!values.reply} />
-          <label for="cc">Cc</label>
-          <input id="cc" name="cc" type="email" multiple value={values.cc} />
-          <label for="subject">Subject</label>
-          <input id="subject" name="subject" value={values.subject} />
-        </div>
-        <label for="text" class="sr">
-          Message
-        </label>
-        <textarea id="text" name="text" class="body" required autofocus={!!values.reply}>
-          {values.text}
-        </textarea>
-        <div class="send">
-          <button type="submit">Send</button>
-          <a class="quiet" href="/">
-            Discard
-          </a>
-        </div>
-      </form>
-    </main>
-  </Page>
-);
+  flash?: Flash;
+}) => {
+  const title = values.reply ? "Reply" : values.subject.startsWith("Fwd:") ? "Forward" : "New message";
+  return (
+    <Page title={title} bodyClass="page">
+      <Chrome counts={counts} flash={flash} />
+      <main class="main">
+        <h1>{title}</h1>
+        {error && (
+          <p class="alert" role="alert">
+            {error}
+          </p>
+        )}
+        <form method="post" action="/compose" class="compose" id="compose">
+          {values.draft && <input type="hidden" name="draft" value={values.draft} />}
+          {values.reply && <input type="hidden" name="reply" value={values.reply} />}
+          {values.forwardsFiles && <input type="hidden" name="forwards" value="1" />}
+          <div class="envelope">
+            <label for="from">From</label>
+            <input
+              id="from"
+              name="from"
+              type="email"
+              value={values.from}
+              required
+              pattern={`.+@${domain.replace(/\./g, "\\.")}`}
+              title={`Any address @${domain}`}
+            />
+            <label for="to">To</label>
+            <input id="to" name="to" type="email" multiple value={values.to} required autofocus={!values.reply} />
+            <label for="cc">Cc</label>
+            <input id="cc" name="cc" type="email" multiple value={values.cc} />
+            <label for="bcc">Bcc</label>
+            <input id="bcc" name="bcc" type="email" multiple value={values.bcc} />
+            <label for="subject">Subject</label>
+            <input id="subject" name="subject" value={values.subject} />
+          </div>
+          {values.forwardsFiles && (
+            <p class="notice">The original's attachments aren't forwarded. Download them from the message if you need to send them.</p>
+          )}
+          <label for="text" class="sr">
+            Message
+          </label>
+          <textarea id="text" name="text" class="body" required autofocus={!!values.reply}>
+            {values.text}
+          </textarea>
+          <div class="send">
+            <button type="submit">Send</button>
+            <button type="submit" name="intent" value="save" class="secondary outline" formnovalidate>
+              Save draft
+            </button>
+            <Ask id="discard" label="Discard" class="quiet" />
+            <span class="saved" aria-live="polite" />
+          </div>
+        </form>
+        <Confirm
+          id="discard"
+          title="Discard this message?"
+          action={
+            <button type="submit" form="compose" formaction="/drafts/discard" formnovalidate class="danger">
+              Discard
+            </button>
+          }
+        >
+          What you've written will be deleted, including any saved draft.
+        </Confirm>
+      </main>
+    </Page>
+  );
+};
 
 type KeyRow = { id: string; name: string; prefix: string; created_at: number; last_used_at: number | null };
 
-export const SettingsPage = ({ counts, keys, newKey }: { counts: Counts; keys: KeyRow[]; newKey?: string }) => (
+export const SettingsPage = ({
+  counts,
+  keys,
+  newKey,
+  flash,
+}: {
+  counts: Counts;
+  keys: KeyRow[];
+  newKey?: string;
+  flash?: Flash;
+}) => (
   <Page title="Settings" bodyClass="page">
-    <Chrome current="settings" counts={counts} />
+    <Chrome current="settings" counts={counts} flash={flash} />
     <main class="main">
       <h1>API keys</h1>
       <p>
@@ -532,11 +812,21 @@ export const SettingsPage = ({ counts, keys, newKey }: { counts: Counts; keys: K
                   </td>
                   <td>{k.last_used_at ? <Time ms={k.last_used_at} /> : "Never"}</td>
                   <td>
-                    <form method="post" action={`/settings/keys/${k.id}/delete`} style="margin:0">
-                      <button type="submit" class="quiet">
-                        Revoke
-                      </button>
-                    </form>
+                    <Ask id={`revoke-${k.id}`} label="Revoke" class="quiet danger" />
+                    <Confirm
+                      id={`revoke-${k.id}`}
+                      title={`Revoke “${k.name}”?`}
+                      action={
+                        <form method="post" action={`/settings/keys/${k.id}/delete`}>
+                          <button type="submit" class="danger">
+                            Revoke key
+                          </button>
+                        </form>
+                      }
+                    >
+                      Apps and assistants using this key stop working right away. This can't be undone; you'd have to
+                      create a new key and set it up again.
+                    </Confirm>
                   </td>
                 </tr>
               ))}

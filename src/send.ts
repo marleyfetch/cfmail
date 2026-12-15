@@ -35,6 +35,16 @@ export function replyDefaults(env: Env, parent: Message) {
   };
 }
 
+export function replyAllCc(env: Env, parent: Message) {
+  const seen = new Set([parent.from_addr.toLowerCase()]);
+  return [...addresses(parent.to_json), ...addresses(parent.cc_json)].filter((a) => {
+    const key = a.toLowerCase();
+    if (seen.has(key) || key.endsWith(`@${env.DOMAIN}`)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Promise<string> {
   if (!mail.from.toLowerCase().endsWith(`@${env.DOMAIN}`))
     throw new SendError(`From must be an address @${env.DOMAIN}`, 400);
