@@ -1,0 +1,28 @@
+import { env } from "cloudflare:workers";
+import worker from "../src/index";
+
+export const BASE = "http://localhost";
+export const bytes = (s: string) => new TextEncoder().encode(s.replaceAll("\n", "\r\n"));
+
+export const call = (path: string, init: RequestInit = {}) =>
+  worker.fetch(new Request(BASE + path, { ...init, headers: { origin: BASE, ...init.headers } }), env);
+
+export const sessionCookie = async () =>
+  (
+    await call("/login", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ password: "correct horse" }),
+    })
+  ).headers
+    .get("set-cookie")!
+    .split(";")[0];
+
+export const createKey = async (name = "test") => {
+  const res = await call("/api/keys", {
+    method: "POST",
+    headers: { cookie: await sessionCookie(), "content-type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  return (await res.json()) as { id: string; key: string };
+};
