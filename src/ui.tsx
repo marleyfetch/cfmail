@@ -1,4 +1,5 @@
 import type { Child } from "hono/jsx";
+import { version } from "../package.json";
 import { appJsVersion } from "./app-js";
 import { type Attachment, type Draft, type Folder, type Message, type MessageSummary } from "./db";
 
@@ -836,6 +837,7 @@ export const SettingsPage = ({
       ) : (
         <p class="empty">No keys yet. Create one to connect an app or assistant.</p>
       )}
+      <p class="empty">cfmail {version}</p>
     </main>
   </Page>
 );

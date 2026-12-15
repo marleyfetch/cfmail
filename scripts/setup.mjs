@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
 const SCOPES =
   "account:read user:read workers:write workers_scripts:write workers_routes:write workers_tail:read " +
   "d1:write zone:read dns_records:edit email_routing:write email_sending:write offline_access";
@@ -15,16 +17,16 @@ const SCOPES =
 export const foreignMx = (records) =>
   records.map((r) => r.exchange.toLowerCase()).filter((x) => !x.endsWith(".mx.cloudflare.net"));
 
-export const changes = ({ domain, routingOn, sendingOn, firstDeploy }) => [
+export const changes = ({ domain, routingOn, sendingOn, firstDeploy, version }) => [
   ...(routingOn ? [] : [`Turn on Email Routing for ${domain} (adds MX, SPF and DKIM records)`]),
   ...(sendingOn ? [] : [`Turn on Email Sending for ${domain} (adds cf-bounce.${domain} records, and DMARC if you have none)`]),
   ...(firstDeploy
     ? [
-        `Create the cfmail Worker at https://mail.${domain}, a D1 database and an R2 bucket`,
+        `Create the cfmail ${version} Worker at https://mail.${domain}, a D1 database and an R2 bucket`,
         `Route mail for *@${domain} to the Worker`,
         "Create the database tables",
       ]
-    : [`Deploy this version of cfmail to https://mail.${domain}`, "Apply any new database migrations"]),
+    : [`Deploy cfmail ${version} to https://mail.${domain}`, "Apply any new database migrations"]),
 ];
 
 export const secretsFile = (password, sessionSecret) =>
@@ -99,7 +101,7 @@ async function main() {
   const firstDeploy = !settings.databaseId;
 
   console.log(`\nSetup will make these changes in the Cloudflare account "${account.name}":`);
-  for (const change of changes({ domain: settings.domain, routingOn, sendingOn, firstDeploy })) console.log(`  • ${change}`);
+  for (const change of changes({ domain: settings.domain, routingOn, sendingOn, firstDeploy, version })) console.log(`  • ${change}`);
   console.log("Nothing else in the account is changed.");
   if ((await ask("\nContinue? [y/N] ")).toLowerCase() !== "y") stop("Nothing was changed.");
 

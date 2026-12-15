@@ -71,7 +71,7 @@ Nothing else in the account is changed.
 Continue? [y/N]
 ```
 
-Anything other than `y` stops with nothing changed. A step that is already done is left out of the list, so if setup stops part way, fix the problem and run it again. Rerun it to deploy updates after `git pull`; the list is then just the deploy and new migrations. You're only asked for the password the first time.
+Anything other than `y` stops with nothing changed. A step that is already done is left out of the list, so if setup stops part way, fix the problem and run it again. Rerun it to deploy an update; the list is then just the deploy and new migrations. You're only asked for the password the first time.
 
 ### What you're trusting
 
@@ -83,6 +83,19 @@ Anything other than `y` stops with nothing changed. A step that is already done 
 If your Cloudflare login has more than one account, setup stops and asks you to set `CLOUDFLARE_ACCOUNT_ID`, so it never picks one for you.
 
 If you already have a catch-all routing rule, deploy asks before replacing it. Rules for specific addresses, like forwards to other inboxes, are left alone and still take priority.
+
+## Updating
+
+Each release is a git tag, and [CHANGELOG.md](CHANGELOG.md) says what changed and whether you need to do anything. To move to a release:
+
+```bash
+git fetch --tags
+git checkout v0.1.0
+npm install
+npm run setup
+```
+
+Settings shows the version you're running.
 
 ## Using it
 

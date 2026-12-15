@@ -90,6 +90,7 @@ it("creates an API key, shows it once, and deletes it", async () => {
   const settings = await page("/settings");
   expect(settings).toContain("laptop");
   expect(settings).not.toContain(key);
+  expect(settings).toMatch(/cfmail \d+\.\d+\.\d+/);
 
   const { id } = (await env.DB.prepare("SELECT id FROM api_keys WHERE name = 'laptop'").first<{ id: string }>())!;
   await form(`/settings/keys/${id}/delete`, {});
