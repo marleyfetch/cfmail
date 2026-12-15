@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
 import { getMessage } from "../src/db";
 import { storeInbound } from "../src/inbound";
-import { replyDefaults, SendError, sendMail } from "../src/send";
+import { replyDefaults, SendBody, SendError, sendMail } from "../src/send";
 
 const bytes = (s: string) => new TextEncoder().encode(s.replaceAll("\n", "\r\n"));
 const ours = (local: string) => `${local}@${env.DOMAIN}`;
@@ -75,3 +75,10 @@ it("refuses to send from another domain", async () => {
   ).rejects.toThrow(SendError);
   expect(send).not.toHaveBeenCalled();
 });
+
+it("refuses a subject that would add header lines", () => {
+  for (const subject of ["Hi\r\nBcc: evil@example.org", "Hi\nBcc: evil@example.org", "Hi\rBcc: evil@example.org"])
+    expect(SendBody.safeParse({ from: ours("hello"), to: ["ana@example.org"], subject, text: "x" }).success).toBe(false);
+});
+
+

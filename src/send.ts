@@ -7,7 +7,7 @@ export const SendBody = z.object({
   to: addressList.min(1),
   cc: addressList.optional(),
   bcc: addressList.optional(),
-  subject: z.string().max(998),
+  subject: z.string().max(998).regex(/^[^\r\n]*$/, "Subject must be one line"),
   text: z.string(),
   html: z.string().optional(),
 });
