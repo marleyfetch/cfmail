@@ -20,6 +20,7 @@ export type Message = MessageSummary & {
   message_id: string | null;
   in_reply_to: string | null;
   refs: string | null;
+  dmarc: string | null;
   cc_json: string;
   text: string | null;
   html: string | null;

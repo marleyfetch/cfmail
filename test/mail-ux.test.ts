@@ -130,3 +130,49 @@ it("quotes the original in a reply", async () => {
 
   expect(html).toMatch(/Ana Petrosyan wrote:\n&gt; Noon at the usual place\?/);
 });
+
+// Header layout as Email Routing delivers it, with the real addresses replaced.
+const routed = (dmarc: string, from = "Ana Petrosyan <ana@example.org>", forged = "") =>
+  storeInbound(env, bytes(`Received-SPF: pass (mx.cloudflare.net: domain of ana@example.org designates 2607:f8b0:4864:20::1132 as permitted sender)
+	receiver=mx.cloudflare.net; client-ip=2607:f8b0:4864:20::1132; envelope-from="ana@example.org"; helo=mail-yw1-x1132.google.com;
+Authentication-Results: mx.cloudflare.net;
+	dkim=pass header.d=example.org header.s=20260707 header.b=0W0WTlVG;
+	dmarc=${dmarc} header.from=example.org policy.dmarc=none;
+	spf=none (mx.cloudflare.net: no SPF records found for postmaster@mail-yw1-x1132.google.com) smtp.helo=mail-yw1-x1132.google.com;
+	spf=pass (mx.cloudflare.net: domain of ana@example.org designates 2607:f8b0:4864:20::1132 as permitted sender) smtp.mailfrom=ana@example.org;
+X-CF-SpamH-Score: 0
+${forged}From: ${from}
+To: ${ours("hello")}
+Subject: Wire details
+Message-ID: <${crypto.randomUUID()}@example.org>
+Content-Type: text/plain
+
+Please pay today.
+`));
+
+it("says nothing extra when Email Routing verified the sender", async () => {
+  const html = await page(`/m/${await routed("pass")}`);
+  expect(html).not.toContain("class=\"warning\"");
+  expect(html).not.toContain("couldn&#39;t verify");
+  expect(html).not.toContain("may not be from");
+});
+
+it("warns when the sender failed DMARC", async () => {
+  const html = await page(`/m/${await routed("fail")}`);
+  expect(html).toContain("This message may not be from example.org.");
+});
+
+it("trusts only Email Routing's own result, not one the sender added", async () => {
+  const html = await page(`/m/${await routed("fail", undefined, "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.org\n")}`);
+  expect(html).toContain("This message may not be from example.org.");
+});
+
+it("notes when the sender could not be verified either way", async () => {
+  const html = await page(`/m/${await routed("none")}`);
+  expect(html).toContain("cfmail couldn&#39;t verify that this message is from example.org.");
+});
+
+it("warns when the display name is a different address", async () => {
+  const html = await page(`/m/${await routed("pass", "\"billing@bank.example\" <ana@example.org>")}`);
+  expect(html).toContain("The name shows billing@bank.example, but this was sent from ana@example.org.");
+});

@@ -5,6 +5,12 @@ const MAX_BODY_CHARS = 1_000_000;
 const mailboxes = (list: Address[] = []) =>
   list.flatMap((a) => a.group ?? [a]).map(({ address, name }) => ({ address, name }));
 
+// Email Routing puts its own Authentication-Results first; any further down came from the sender and can't be trusted.
+const routingDmarc = (headers: { key: string; value: string }[]) => {
+  const top = headers.find((h) => h.key === "authentication-results")?.value.trim();
+  return top?.startsWith("mx.cloudflare.net;") ? (top.match(/\bdmarc=(\w+)/)?.[1] ?? "none") : null;
+};
+
 const fitInRow = (body?: string) => (body && body.length <= MAX_BODY_CHARS ? body : null);
 
 export async function storeInbound(env: Env, raw: Uint8Array): Promise<string> {
@@ -26,9 +32,9 @@ export async function storeInbound(env: Env, raw: Uint8Array): Promise<string> {
 
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, thread_id, from_addr, from_name,
+      `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, dmarc, thread_id, from_addr, from_name,
          to_json, cc_json, subject, snippet, text, html, raw_key, size, has_attachments, created_at)
-       VALUES (?1, 'inbox', ?2, ?3, ?17,
+       VALUES (?1, 'inbox', ?2, ?3, ?17, ?18,
          COALESCE((SELECT thread_id FROM messages
                    WHERE message_id IN (SELECT value FROM json_each(?4))
                    ORDER BY created_at LIMIT 1), ?1),
@@ -51,6 +57,7 @@ export async function storeInbound(env: Env, raw: Uint8Array): Promise<string> {
       attachments.length ? 1 : 0,
       Date.now(),
       email.references?.trim().replace(/\s+/g, " ") || null,
+      routingDmarc(email.headers),
     ),
     ...attachments.map((a, n) =>
       env.DB.prepare(

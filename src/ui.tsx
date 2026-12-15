@@ -121,6 +121,7 @@ button.star:hover{background:var(--accent-wash)}
 @media (prefers-reduced-motion:reduce){.toast{animation:none}}
 .notice{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;font-size:.875rem;color:var(--ink);background:var(--accent-wash);padding:.5rem .8rem;border-radius:var(--pico-border-radius);margin-bottom:1rem}
 .notice a{font-weight:650}
+.notice.warning{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .thread{margin:0 0 1.25rem;padding:0;list-style:none;border:1px solid var(--rule);border-radius:var(--pico-border-radius)}
 .thread li{list-style:none;margin:0;padding:0}
 .thread li+li{border-top:1px solid var(--rule)}
@@ -372,6 +373,31 @@ const MoveButton = ({ id, to }: { id: string; to: Folder }) => (
   </form>
 );
 
+const SenderWarnings = ({ m }: { m: Message }) => {
+  const domain = m.from_addr.split("@")[1];
+  const shownAddress = m.from_name?.match(/[^\s<>"]+@[^\s<>"]+/)?.[0];
+  return (
+    <>
+      {m.dmarc === "fail" && (
+        <p class="notice warning" role="note">
+          This message may not be from {domain}. It failed the checks {domain} publishes for its mail. Don't trust its
+          links, attachments or requests for money.
+        </p>
+      )}
+      {m.dmarc && m.dmarc !== "pass" && m.dmarc !== "fail" && (
+        <p class="notice" role="note">
+          cfmail couldn't verify that this message is from {domain}.
+        </p>
+      )}
+      {shownAddress && shownAddress.toLowerCase() !== m.from_addr.toLowerCase() && (
+        <p class="notice warning" role="note">
+          The name shows {shownAddress}, but this was sent from {m.from_addr}.
+        </p>
+      )}
+    </>
+  );
+};
+
 const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
   const subject = m.subject || "(no subject)";
   const moves = (["inbox", "archive", "trash"] as const).filter(
@@ -408,6 +434,7 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
           {m.cc_json !== "[]" && <>, cc {namesOf(m.cc_json)}</>}
         </small>
       </div>
+      <SenderWarnings m={m} />
       <div class="tools">
         <div class="respond">
           <a href={`/compose?reply=${m.id}`} role="button" accesskey="r">
