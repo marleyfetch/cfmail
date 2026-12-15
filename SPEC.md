@@ -16,6 +16,16 @@ A self-hosted, single-owner mail client that runs entirely in the owner's Cloudf
 | Deploy to Cloudflare button | Provisions D1/R2/secrets but **cannot enable Email Routing/Sending**, so not the primary path. Setup CLI is |
 | Limits | Inbound max 25 MiB; sent mail shows as "dropped" in Routing stats (normal); D1 row max 2 MB, so raw mail goes to R2 |
 
+## Phase 0 findings (live on a test domain, 2026-12-15)
+- **Paid-plan check:** `cf email-sending limits get` returns `recipient_mode: "arbitrary"` (and a daily quota, 1,000/day on a new paid account). Setup checks this field before anything else. The free-plan value still needs confirming on a free account (expected: verified-only).
+- **First deploy needs secrets up front:** a new Worker with `bindings.secret()` fails until secrets exist, and they can't be set before the Worker exists. Setup writes a temp secrets file and runs `cf deploy --secrets-file <file>`, then deletes it. Later deploys keep the secrets.
+- **One deploy does the rest:** `cf deploy` created D1 + R2, the `mail.<domain>` custom domain and the `*@domain` catch-all rule. It didn't prompt because the catch-all was disabled; it would prompt if another catch-all exists. Existing literal rules (forwards, other Workers) are untouched and keep priority.
+- **Idempotent:** redeploy reports "Email Routing rules are up to date".
+- **Binding shape confirmed** (`@cloudflare/workers-types`): `send({ from, to|cc|bcc, subject, text, html, replyTo, headers: Record<string,string>, attachments: [{ disposition: "attachment"|"inline", filename, type, content, contentId? }] })` returns `{ messageId }`.
+- **Until inbound storage exists the `email()` handler must `setReject()`**, or catch-all mail is silently dropped.
+- **`cf` sign-in:** the device-code page failed and the default all-scopes request timed out. `cf auth login --no-device --scopes <short list>` works. Setup should do the same (or accept `CLOUDFLARE_API_TOKEN`).
+- Still open: a real send with attachment + threading headers, and an inbound round trip (covered in Phases 1–2 verification).
+
 ## Decisions (confirmed)
 - Single owner, catch-all: every `*@domain` lands in one inbox; send as any address on the domain.
 - Auth: admin password (secret) → signed session cookie for UI; hashed API keys in D1 for REST and MCP.
