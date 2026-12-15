@@ -3,6 +3,7 @@ import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
 import pico from "@picocss/pico/css/pico.min.css?raw";
 import { api } from "./api";
+import { mcp } from "./mcp";
 import { z } from "zod";
 import { createKey, deleteKey, endSession, listKeys, passwordMatches, requireSession, startSession } from "./auth";
 import {
@@ -62,6 +63,7 @@ app.get("/time.js", (c) =>
   c.body(timeJs, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400" }),
 );
 app.route("/api", api);
+app.route("/mcp", mcp);
 
 app.use("/*", requireSession);
 const listView = async (c: Context<{ Bindings: Env }>, folder: Folder, q?: string) => {

@@ -38,6 +38,12 @@ export const requireKeyOrSession = createMiddleware<{ Bindings: Env }>(async (c,
   await next();
 });
 
+export const requireKey = createMiddleware<{ Bindings: Env }>(async (c, next) => {
+  const bearer = c.req.header("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+  if (!bearer || !(await keyIsValid(c.env, bearer))) return c.json({ error: "Unauthorized" }, 401);
+  await next();
+});
+
 const keyIsValid = async (env: Env, key: string) =>
   !!(await env.DB.prepare("UPDATE api_keys SET last_used_at = ? WHERE hash = ? RETURNING id")
     .bind(Date.now(), hex(await sha256(key)))
