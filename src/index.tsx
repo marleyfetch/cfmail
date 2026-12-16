@@ -16,6 +16,7 @@ import {
   deleteDraft,
   blockSenders,
   conversationsOf,
+  forgetUnsubscribe,
   listBlocked,
   sendersOf,
   unblock,
@@ -182,6 +183,20 @@ app.post("/m/:id/spam", async (c) => {
 app.post("/m/:id/notspam", async (c) => {
   const before = await notSpam(c, [c.req.param("id")]);
   return before.length ? c.redirect(`/?folder=${before[0].folder}`, 303) : c.notFound();
+});
+app.post("/m/:id/unsubscribe", async (c) => {
+  const m = await getMessage(c.env, c.req.param("id"));
+  if (!m?.unsubscribe) return c.notFound();
+  const res = await fetch(m.unsubscribe, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "List-Unsubscribe=One-Click",
+  }).catch(() => null);
+  const who = m.from_name || m.from_addr;
+  if (res?.ok) await forgetUnsubscribe(c.env, m.from_addr);
+  await flash(c, { text: res?.ok ? `Unsubscribed from ${who}.` : `${who} didn't confirm the unsubscribe. Try the link in the message.` });
+  return c.redirect(`/m/${m.id}`, 303);
 });
 app.post("/m/:id/unread", async (c) => {
   const m = await updateMessage(c.env, c.req.param("id"), { is_read: false });

@@ -21,6 +21,7 @@ export type Message = MessageSummary & {
   in_reply_to: string | null;
   refs: string | null;
   dmarc: string | null;
+  unsubscribe: string | null;
   cc_json: string;
   text: string | null;
   html: string | null;
@@ -207,6 +208,9 @@ export const conversationsOf = async (env: Env, ids: string[]) =>
       .bind(idList(ids))
       .all<{ id: string; folder: Folder }>()
   ).results;
+
+export const forgetUnsubscribe = (env: Env, from: string) =>
+  env.DB.prepare("UPDATE messages SET unsubscribe = NULL WHERE from_addr = ?").bind(from).run();
 
 export const blockSenders = (env: Env, ids: string[]) =>
   env.DB.prepare(

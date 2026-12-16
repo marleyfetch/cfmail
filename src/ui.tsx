@@ -97,7 +97,8 @@ button.star.on{color:var(--star)}
 button.star:hover{background:var(--accent-wash)}
 .from{display:grid;grid-template-columns:2.25rem 1fr auto;gap:.1rem .75rem;align-items:center;margin-bottom:1rem}
 .from .avatar{grid-row:span 2}
-.from p{margin:0;min-width:0;overflow-wrap:anywhere}
+.from .sender{min-width:0;overflow-wrap:anywhere}
+.from form{display:inline;margin:0}
 .from small{color:var(--slate)}
 .from time{color:var(--slate);font-size:.8rem}
 .tools{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;margin:0 0 1.25rem;padding-bottom:1rem;border-bottom:1px solid var(--rule)}
@@ -483,9 +484,16 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
       </div>
       <div class="from">
         <Avatar name={display(m)} address={m.from_addr} />
-        <p>
+        <div class="sender">
           <strong>{display(m)}</strong> {m.from_name && <small>{m.from_addr}</small>}
-        </p>
+          {m.unsubscribe && (
+            <form method="post" action={`/m/${m.id}/unsubscribe`}>
+              <button type="submit" class="quiet">
+                Unsubscribe
+              </button>
+            </form>
+          )}
+        </div>
         <Time ms={m.created_at} long />
         <small style="grid-column:2/4">
           to {namesOf(m.to_json)}
