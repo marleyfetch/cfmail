@@ -5,7 +5,7 @@ A small, self-hosted mail client that runs entirely in your own Cloudflare accou
 - **Receiving:** Cloudflare Email Routing hands every message to a Worker.
 - **Sending:** Cloudflare Email Sending.
 - **Storage:** D1 holds the messages, R2 holds the raw mail and attachments.
-- **Web UI:** a server-rendered page that works on phones. HTML mail opens in a sandbox and remote images are blocked until you ask for them.
+- **Web UI:** a server-rendered page that works on phones. HTML mail opens in a sandbox and remote images are blocked until you ask for them; then they load through your Worker, so the sender doesn't see your IP address.
 - **REST API** at `/api` and an **MCP server** at `/mcp`, both using API keys.
 
 One person, one domain. There are no user accounts beyond the admin password.

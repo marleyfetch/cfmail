@@ -16,6 +16,8 @@ import {
   deleteDraft,
   blockSenders,
   conversationsOf,
+  showsImages,
+  trustImages,
   forgetUnsubscribe,
   listBlocked,
   sendersOf,
@@ -34,6 +36,7 @@ import {
   updateMany,
   updateMessage,
 } from "./db";
+import { fetchImage, proxyImages } from "./images";
 import { storeInbound } from "./inbound";
 import { replyAllCc, replyDefaults, SendBody, SendError, sendMail } from "./send";
 import {
@@ -52,6 +55,9 @@ import {
 
 const app = new Hono<{ Bindings: Env }>();
 
+// Before the session check and the page headers: the sandboxed message frame has an opaque origin and may not send
+// cookies, so the signature is the permission and the response sets its own headers.
+app.get("/img/:sig", (c) => fetchImage(c.env.SESSION_SECRET, c.req.param("sig"), c.req.query("u") ?? ""));
 app.use(csrf());
 app.use(
   secureHeaders({
@@ -60,7 +66,8 @@ app.use(
       scriptSrc: ["'self'"],
       connectSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["https:", "data:"],
+      // A sandboxed message frame inherits this, and its 'self' never matches, so name the origin for proxied images.
+      imgSrc: ["'self'", (c) => new URL(c.req.url).origin, "data:"],
       formAction: ["'self'"],
       frameAncestors: ["'none'"],
       baseUri: ["'none'"],
@@ -142,12 +149,24 @@ app.get("/", async (c) => {
 app.get("/m/:id", async (c) => {
   const m = await openMessage(c.env, c.req.param("id"));
   if (!m) return c.notFound();
-  const [view, attachments, thread] = await Promise.all([
+  const [view, attachments, thread, trusted] = await Promise.all([
     listView(c, m.folder),
     listAttachments(c.env, m.id),
     listThread(c.env, m),
+    showsImages(c.env, m),
   ]);
-  const open = { m, attachments, thread, images: c.req.query("images") === "1", replyAll: replyAllCc(c.env, m).length > 0 };
+  const images = trusted || c.req.query("images") === "1";
+  const origin = new URL(c.req.url).origin;
+  if (images && m.html) m.html = await proxyImages(m.html, c.env.SESSION_SECRET, origin);
+  const open = {
+    m,
+    attachments,
+    thread,
+    images,
+    origin,
+    offerAlways: images && !trusted && m.dmarc === "pass",
+    replyAll: replyAllCc(c.env, m).length > 0,
+  };
   return c.html(<MailPage {...view} open={open} />);
 });
 app.post("/m/:id/move", async (c) => {
@@ -183,6 +202,12 @@ app.post("/m/:id/spam", async (c) => {
 app.post("/m/:id/notspam", async (c) => {
   const before = await notSpam(c, [c.req.param("id")]);
   return before.length ? c.redirect(`/?folder=${before[0].folder}`, 303) : c.notFound();
+});
+app.post("/m/:id/images", async (c) => {
+  const m = await getMessage(c.env, c.req.param("id"));
+  if (!m) return c.notFound();
+  await trustImages(c.env, m);
+  return c.redirect(`/m/${m.id}`, 303);
 });
 app.post("/m/:id/unsubscribe", async (c) => {
   const m = await getMessage(c.env, c.req.param("id"));

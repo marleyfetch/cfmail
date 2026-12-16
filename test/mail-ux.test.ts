@@ -119,7 +119,7 @@ Content-Type: text/html
   expect(blocked).toContain("target=&quot;_blank&quot;");
 
   const shown = await page(`/m/${id}?images=1`);
-  expect(shown).toContain("img-src https: data: cid:");
+  expect(shown).toContain("img-src http://localhost data: cid:");
   expect(shown).not.toContain(`href="/m/${id}?images=1"`);
 });
 

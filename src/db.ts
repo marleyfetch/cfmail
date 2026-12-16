@@ -212,6 +212,13 @@ export const conversationsOf = async (env: Env, ids: string[]) =>
 export const forgetUnsubscribe = (env: Env, from: string) =>
   env.DB.prepare("UPDATE messages SET unsubscribe = NULL WHERE from_addr = ?").bind(from).run();
 
+export const showsImages = async (env: Env, m: Message) =>
+  m.dmarc === "pass" &&
+  !!(await env.DB.prepare("SELECT 1 FROM image_senders WHERE address = lower(?)").bind(m.from_addr).first());
+
+export const trustImages = (env: Env, m: Message) =>
+  env.DB.prepare("INSERT OR IGNORE INTO image_senders (address) SELECT lower(?) WHERE ? = 'pass'").bind(m.from_addr, m.dmarc).run();
+
 export const blockSenders = (env: Env, ids: string[]) =>
   env.DB.prepare(
     `INSERT OR IGNORE INTO blocked (address)

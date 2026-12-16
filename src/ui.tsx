@@ -395,8 +395,8 @@ export const LoginPage = ({ failed }: { failed?: keyof typeof LOGIN_ERRORS }) =>
   </Page>
 );
 
-const frameDoc = (html: string, images: boolean) =>
-  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${images ? "https: " : ""}data: cid:">` +
+const frameDoc = (html: string, images: boolean, origin: string) =>
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${images ? `${origin} ` : ""}data: cid:">` +
   `<meta name="referrer" content="no-referrer"><base target="_blank">` +
   `<style>body{font:15px/1.5 system-ui,sans-serif;color:#1c2230;margin:16px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>` +
   html;
@@ -407,6 +407,8 @@ type Open = {
   attachments: Omit<Attachment, "r2_key">[];
   thread: MessageSummary[];
   images: boolean;
+  origin: string;
+  offerAlways: boolean;
   replyAll: boolean;
 };
 
@@ -457,7 +459,7 @@ const SenderWarnings = ({ m }: { m: Message }) => {
   );
 };
 
-const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
+const Reader = ({ m, attachments, thread, images, origin, offerAlways, replyAll }: Open) => {
   const subject = m.subject || "(no subject)";
   const moves = (["inbox", "archive", "trash"] as const).filter(
     (f) => f !== m.folder && !(f === "inbox" && (m.folder === "sent" || m.folder === "spam")),
@@ -566,11 +568,18 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
           <a href={`/m/${m.id}?images=1`}>Show images</a>
         </p>
       )}
+      {offerAlways && (
+        <form class="notice" method="post" action={`/m/${m.id}/images`}>
+          <button type="submit" class="quiet">
+            Always show images from {m.from_addr}
+          </button>
+        </form>
+      )}
       {m.html ? (
         <iframe
           class="html"
           sandbox="allow-popups allow-popups-to-escape-sandbox"
-          srcdoc={frameDoc(m.html, images)}
+          srcdoc={frameDoc(m.html, images, origin)}
           title="Message body"
         />
       ) : (
