@@ -33,6 +33,49 @@ export type Attachment = { id: string; filename: string | null; content_type: st
 const SUMMARY = `id, folder, thread_id, from_addr, from_name, to_json, subject, snippet, is_read, is_starred,
   has_attachments, created_at`;
 
+type Search = {
+  match: string | null;
+  folder?: string;
+  starred?: boolean;
+  read?: boolean;
+  attachment?: boolean;
+  before?: number;
+  after?: number;
+};
+
+const COLUMNS: Record<string, string> = { from: "sender", to: "recipients", subject: "subject" };
+
+const phrase = (text: string, prefix: boolean) =>
+  /[\p{L}\p{N}]/u.test(text) ? `"${text.replaceAll('"', '""')}"${prefix ? "*" : ""}` : null;
+
+const day = (value: string) => {
+  const [y, m, d] = value.split(/[-/]/).map(Number);
+  return /^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(value) ? Date.UTC(y, m - 1, d) : undefined;
+};
+
+export function parseSearch(q: string): Search {
+  const terms: string[] = [];
+  const s: Search = { match: null };
+  for (const [token, key, value = "", quoted, word] of q.matchAll(/(\w+):("[^"]*"?|\S*)|"([^"]*)"?|(\S+)/g)) {
+    const op = key?.toLowerCase();
+    const unquoted = value.replace(/^"|"$/g, "");
+    if (op && op in COLUMNS) {
+      const p = phrase(unquoted, !value.startsWith('"'));
+      if (p) terms.push(`${COLUMNS[op]} : ${p}`);
+    } else if (op === "in") s.folder = unquoted.toLowerCase();
+    else if (op === "is" && /^(unread|read)$/i.test(unquoted)) s.read = unquoted.toLowerCase() === "read";
+    else if (op === "is" && /^starred$/i.test(unquoted)) s.starred = true;
+    else if (op === "has" && /^attachments?$/i.test(unquoted)) s.attachment = true;
+    else if (op === "before" && day(unquoted) !== undefined) s.before = day(unquoted);
+    else if (op === "after" && day(unquoted) !== undefined) s.after = day(unquoted);
+    else if (quoted !== undefined) terms.push(phrase(quoted, false) ?? "");
+    else for (const w of (word ?? token).split(/\s+/)) terms.push(phrase(w, true) ?? "");
+  }
+  s.match = terms.filter(Boolean).join(" ") || null;
+  if (s.folder === "starred") [s.folder, s.starred] = [undefined, true];
+  return s;
+}
+
 export async function listMessages(
   env: Env,
   {
@@ -43,17 +86,30 @@ export async function listMessages(
     limit = 50,
   }: { folder?: Folder; q?: string; before?: number; starred?: boolean; limit?: number },
 ) {
-  const like = q ? `%${q.replace(/[\\%_]/g, (ch) => "\\" + ch)}%` : null;
+  const s = parseSearch(q ?? "");
   const { results } = await env.DB.prepare(
     `SELECT ${SUMMARY} FROM messages
      WHERE (?1 IS NULL OR folder = ?1)
-       AND (?2 IS NULL OR subject LIKE ?2 ESCAPE '\\' OR from_addr LIKE ?2 ESCAPE '\\'
-            OR from_name LIKE ?2 ESCAPE '\\' OR snippet LIKE ?2 ESCAPE '\\')
+       AND (?2 IS NULL OR id IN (SELECT id FROM search WHERE search MATCH ?2))
        AND (?3 IS NULL OR created_at < ?3)
        AND (?5 = 0 OR (is_starred = 1 AND folder <> 'trash'))
+       AND (?6 IS NULL OR is_read = ?6)
+       AND (?7 = 0 OR has_attachments = 1)
+       AND (?8 IS NULL OR created_at < ?8)
+       AND (?9 IS NULL OR created_at >= ?9)
      ORDER BY created_at DESC LIMIT ?4`,
   )
-    .bind(folder ?? null, like, before ?? null, limit + 1, starred ? 1 : 0)
+    .bind(
+      s.folder ?? folder ?? null,
+      s.match,
+      before ?? null,
+      limit + 1,
+      starred || s.starred ? 1 : 0,
+      s.read === undefined ? null : s.read ? 1 : 0,
+      s.attachment ? 1 : 0,
+      s.before ?? null,
+      s.after ?? null,
+    )
     .all<MessageSummary>();
   const more = results.length > limit;
   const messages = results.slice(0, limit);

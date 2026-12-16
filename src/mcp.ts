@@ -15,7 +15,7 @@ function server(env: Env, readOnly: boolean) {
   s.registerTool(
     "list_messages",
     {
-      description: `List or search mail, newest first. q matches subject, sender and snippet across all folders unless folder is given. Pass the returned cursor to get older messages.`,
+      description: `List or search mail, newest first. q searches subject, people and full body across all folders, and takes Gmail-style operators: from:, to:, subject:, "exact phrase", has:attachment, in:inbox|sent|archive|trash, is:unread|read|starred, before:YYYY-MM-DD, after:YYYY-MM-DD. Pass the returned cursor to get older messages.`,
       inputSchema: {
         folder: z.enum(FOLDERS).optional(),
         q: z.string().optional(),

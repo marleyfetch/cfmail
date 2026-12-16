@@ -101,6 +101,8 @@ Settings shows the version you're running.
 
 Open `https://mail.<your-domain>` and sign in with the admin password. Press `?` for keyboard shortcuts; they're Gmail's.
 
+Search covers the subject, people and the whole body, and takes Gmail's operators: `from:`, `to:`, `subject:`, `"exact phrase"`, `has:attachment`, `in:archive`, `is:unread`, `is:starred`, `before:2026-04-01`, `after:2026-04-01`.
+
 ### REST API
 
 Create a key under **Settings** and send it as `Authorization: Bearer <key>`. A read-only key can list and read mail, but any request that would send, change or delete mail gets a 403.
@@ -161,7 +163,6 @@ Check that the `mail.<your-domain>` DNS record and the catch-all routing rule ar
 
 - Incoming messages up to 25 MiB.
 - No attachments on outgoing mail yet.
-- Search matches subject, sender and the first 200 characters of the body, not full text.
 - In Cloudflare's Email Routing stats, mail cfmail sends shows as "dropped". That's expected.
 
 ## License
