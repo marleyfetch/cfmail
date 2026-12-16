@@ -8,6 +8,10 @@ cfmail follows [Semantic Versioning](https://semver.org). Each release is a git 
 
 While the version is 0.x, a minor release may still include a breaking change. Its entry here will say so.
 
+## 0.2.1
+
+- Images pasted into a message, which arrive as inline parts with a Content-ID, now show in the reader. They never did before.
+
 ## 0.2.0
 
 Updating runs eight database migrations; setup applies them. One rebuilds the messages table to add the Spam folder, so on a large mailbox it takes a little longer.
