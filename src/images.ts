@@ -1,3 +1,5 @@
+import PostalMime from "postal-mime";
+
 const enc = (s: string) => new TextEncoder().encode(s);
 const key = (secret: string) =>
   crypto.subtle.importKey("raw", enc(`images:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
@@ -16,6 +18,36 @@ export async function proxyImages(html: string, secret: string, origin: string) 
     proxied.set(raw, `${origin}/img/${b64url(await crypto.subtle.sign("HMAC", k, enc(url)))}?u=${encodeURIComponent(url)}`);
   }
   return html.replace(REMOTE, (_, before: string, raw: string) => before + proxied.get(raw));
+}
+
+const base64 = (buf: ArrayBuffer) => {
+  const bytes = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+const decoded = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+// ponytail: parses the raw mail on every view of a message with cid: images; store Content-IDs if that gets slow.
+export async function inlineImages(bucket: R2Bucket, rawKey: string, html: string) {
+  const raw = await bucket.get(rawKey);
+  if (!raw) return html;
+  const parts = new Map(
+    (await PostalMime.parse(await raw.arrayBuffer()))
+      .attachments.filter((a) => a.contentId && a.mimeType.startsWith("image/") && typeof a.content !== "string")
+      .map((a) => [a.contentId!.replace(/^<|>$/g, ""), a]),
+  );
+  return html.replace(/cid:([^"'\s)>]+)/gi, (link, cid: string) => {
+    const a = parts.get(cid) ?? parts.get(decoded(cid));
+    return a ? `data:${a.mimeType};base64,${base64(a.content as ArrayBuffer)}` : link;
+  });
 }
 
 export async function fetchImage(secret: string, signature: string, url: string) {

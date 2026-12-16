@@ -36,7 +36,7 @@ import {
   updateMany,
   updateMessage,
 } from "./db";
-import { fetchImage, proxyImages } from "./images";
+import { fetchImage, inlineImages, proxyImages } from "./images";
 import { storeInbound } from "./inbound";
 import { replyAllCc, replyDefaults, SendBody, SendError, sendMail } from "./send";
 import {
@@ -157,6 +157,7 @@ app.get("/m/:id", async (c) => {
   ]);
   const images = trusted || c.req.query("images") === "1";
   const origin = new URL(c.req.url).origin;
+  if (m.html?.includes("cid:")) m.html = await inlineImages(c.env.BUCKET, m.raw_key, m.html);
   if (images && m.html) m.html = await proxyImages(m.html, c.env.SESSION_SECRET, origin);
   const open = {
     m,
