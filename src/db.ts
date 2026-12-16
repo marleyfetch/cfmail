@@ -84,19 +84,26 @@ export async function listMessages(
     before,
     starred = false,
     limit = 50,
-  }: { folder?: Folder; q?: string; before?: number; starred?: boolean; limit?: number },
+    threads = false,
+  }: { folder?: Folder; q?: string; before?: number; starred?: boolean; limit?: number; threads?: boolean },
 ) {
   const s = parseSearch(q ?? "");
+  // ponytail: the window runs over every matching row before paging; keep a latest-per-thread table if mailboxes reach ~100k messages.
   const { results } = await env.DB.prepare(
-    `SELECT ${SUMMARY} FROM messages
-     WHERE (?1 IS NULL OR folder = ?1)
-       AND (?2 IS NULL OR id IN (SELECT id FROM search WHERE search MATCH ?2))
-       AND (?3 IS NULL OR created_at < ?3)
-       AND (?5 = 0 OR (is_starred = 1 AND folder <> 'trash'))
-       AND (?6 IS NULL OR is_read = ?6)
-       AND (?7 = 0 OR has_attachments = 1)
-       AND (?8 IS NULL OR created_at < ?8)
-       AND (?9 IS NULL OR created_at >= ?9)
+    `SELECT ${SUMMARY}${threads ? ", count" : ""} FROM (
+       SELECT ${SUMMARY.replace("is_read", "MIN(is_read) OVER t AS is_read")}, COUNT(*) OVER t AS count,
+         ROW_NUMBER() OVER (PARTITION BY CASE WHEN ?10 THEN thread_id ELSE id END ORDER BY created_at DESC) AS n
+       FROM messages
+       WHERE (?1 IS NULL OR folder = ?1)
+         AND (?2 IS NULL OR id IN (SELECT id FROM search WHERE search MATCH ?2))
+         AND (?5 = 0 OR (is_starred = 1 AND folder <> 'trash'))
+         AND (?6 IS NULL OR is_read = ?6)
+         AND (?7 = 0 OR has_attachments = 1)
+         AND (?8 IS NULL OR created_at < ?8)
+         AND (?9 IS NULL OR created_at >= ?9)
+       WINDOW t AS (PARTITION BY CASE WHEN ?10 THEN thread_id ELSE id END)
+     )
+     WHERE n = 1 AND (?3 IS NULL OR created_at < ?3)
      ORDER BY created_at DESC LIMIT ?4`,
   )
     .bind(
@@ -109,8 +116,9 @@ export async function listMessages(
       s.attachment ? 1 : 0,
       s.before ?? null,
       s.after ?? null,
+      threads ? 1 : 0,
     )
-    .all<MessageSummary>();
+    .all<MessageSummary & { count?: number }>();
   const more = results.length > limit;
   const messages = results.slice(0, limit);
   return { messages, cursor: more ? String(messages.at(-1)!.created_at) : null };
@@ -119,8 +127,15 @@ export async function listMessages(
 export const getMessage = (env: Env, id: string) =>
   env.DB.prepare("SELECT * FROM messages WHERE id = ?").bind(id).first<Message>();
 
-export const openMessage = (env: Env, id: string) =>
-  env.DB.prepare("UPDATE messages SET is_read = 1 WHERE id = ? RETURNING *").bind(id).first<Message>();
+export const openMessage = async (env: Env, id: string) => {
+  const [, opened] = await env.DB.batch<Message>([
+    env.DB.prepare(
+      "UPDATE messages SET is_read = 1 WHERE thread_id = (SELECT thread_id FROM messages WHERE id = ?) AND is_read = 0",
+    ).bind(id),
+    env.DB.prepare("SELECT * FROM messages WHERE id = ?").bind(id),
+  ]);
+  return opened.results[0] ?? null;
+};
 
 export const updateMessage = (
   env: Env,
@@ -166,7 +181,7 @@ export const unreadCounts = async (env: Env) =>
   Object.fromEntries(
     (
       await env.DB.prepare(
-        "SELECT folder, COUNT(*) AS n FROM messages WHERE is_read = 0 GROUP BY folder UNION ALL SELECT 'drafts', COUNT(*) FROM drafts",
+        "SELECT folder, COUNT(DISTINCT thread_id) AS n FROM messages WHERE is_read = 0 GROUP BY folder UNION ALL SELECT 'drafts', COUNT(*) FROM drafts",
       ).all<{ folder: Folder | "drafts"; n: number }>()
     ).results.map((r) => [r.folder, r.n]),
   ) as Partial<Record<Folder | "drafts", number>>;
@@ -181,6 +196,17 @@ export const listThread = async (env: Env, m: Message) =>
   ).results;
 
 const idList = (ids: string[]) => JSON.stringify(ids);
+
+export const conversationsOf = async (env: Env, ids: string[]) =>
+  (
+    await env.DB.prepare(
+      `SELECT DISTINCT m.id, m.folder FROM messages m
+       JOIN messages picked ON picked.thread_id = m.thread_id AND picked.folder = m.folder
+       WHERE picked.id IN (SELECT value FROM json_each(?))`,
+    )
+      .bind(idList(ids))
+      .all<{ id: string; folder: Folder }>()
+  ).results;
 
 export const foldersOf = async (env: Env, ids: string[]) =>
   (

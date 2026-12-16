@@ -45,6 +45,7 @@ nav.nav li a{display:flex;justify-content:space-between;gap:.4rem;margin:0;paddi
 nav.nav li a:hover{background:var(--accent-wash)}
 nav.nav li a[aria-current]{background:var(--accent-wash);color:var(--accent);font-weight:650}
 .nav .count{font-size:.8rem;font-weight:650;color:var(--accent)}
+.who .count{margin-left:.4rem;font-weight:400;color:var(--slate)}
 nav.nav hr{display:none}
 .list{grid-area:list;margin:0;display:flex;flex-direction:column;background:var(--surface);min-height:0;min-width:0}
 .list .head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:3rem;padding:.4rem .6rem .4rem 1rem;border-bottom:1px solid var(--rule)}
@@ -584,7 +585,7 @@ type MailProps = {
   counts: Counts;
   flash?: Flash;
   drafts?: Draft[];
-  messages: MessageSummary[];
+  messages: (MessageSummary & { count?: number })[];
   cursor: string | null;
   open?: Open;
 };
@@ -652,7 +653,10 @@ export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, o
                       <Avatar {...who} />
                     </label>
                     <a href={`/m/${m.id}`} aria-current={open?.m.id === m.id ? "true" : undefined}>
-                      <span class="who">{who.name}</span>
+                      <span class="who">
+                        {who.name}
+                        {(m.count ?? 1) > 1 && <span class="count">{m.count}</span>}
+                      </span>
                       <span class="meta">
                         {!!m.is_starred && (
                           <span class="starred" role="img" aria-label="Starred">

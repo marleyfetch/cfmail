@@ -14,7 +14,7 @@ import {
   FOLDERS,
   type Folder,
   deleteDraft,
-  foldersOf,
+  conversationsOf,
   getDraft,
   getMessage,
   listDrafts,
@@ -121,6 +121,7 @@ const listView = async (c: Context<{ Bindings: Env }>, view: View, q?: string) =
           starred: !q && view === "starred",
           q,
           before: cursor,
+          threads: true,
         }),
     unreadCounts(c.env),
     takeFlash(c),
@@ -147,12 +148,12 @@ app.get("/m/:id", async (c) => {
 app.post("/m/:id/move", async (c) => {
   const { folder } = await c.req.parseBody();
   const to = z.enum(FOLDERS).parse(folder);
-  const before = await getMessage(c.env, c.req.param("id"));
-  if (!before) return c.notFound();
-  await updateMessage(c.env, before.id, { folder: to });
+  const before = await conversationsOf(c.env, [c.req.param("id")]);
+  if (!before.length) return c.notFound();
+  await updateMany(c.env, before.map((r) => r.id), { folder: to });
   const text = to === "archive" ? "Archived." : `Moved to ${label(to)}.`;
-  await flash(c, { text, undo: { [before.folder]: [before.id] } });
-  return c.redirect(`/?folder=${before.folder}`, 303);
+  await flash(c, { text, undo: byFolder(before) });
+  return c.redirect(`/?folder=${before[0].folder}`, 303);
 });
 app.post("/m/:id/unread", async (c) => {
   const m = await updateMessage(c.env, c.req.param("id"), { is_read: false });
@@ -168,7 +169,7 @@ app.post("/m/:id/delete", async (c) => {
   const m = await getMessage(c.env, c.req.param("id"));
   if (!m) return c.notFound();
   if (m.folder !== "trash") return c.text("Move the message to Trash before deleting it forever.", 409);
-  await deleteMessage(c.env, m.id);
+  for (const r of await conversationsOf(c.env, [m.id])) await deleteMessage(c.env, r.id);
   await flash(c, { text: "Deleted forever." });
   return c.redirect("/?folder=trash", 303);
 });
@@ -181,16 +182,16 @@ app.post("/bulk", async (c) => {
   const back = backTo(body.back, "/");
   const n = plural(ids.length);
   if (action === "archive" || action === "trash" || action === "inbox") {
-    const before = await foldersOf(c.env, ids);
-    await updateMany(c.env, ids, { folder: action });
+    const before = await conversationsOf(c.env, ids);
+    await updateMany(c.env, before.map((r) => r.id), { folder: action });
     await flash(c, { text: `${n} ${moved(action)}.`, undo: byFolder(before) });
   } else if (action === "delete") {
-    const inTrash = (await foldersOf(c.env, ids)).filter((r) => r.folder === "trash");
+    const inTrash = (await conversationsOf(c.env, ids)).filter((r) => r.folder === "trash");
     for (const r of inTrash) await deleteMessage(c.env, r.id);
     await flash(c, { text: `${plural(inTrash.length)} deleted forever.` });
   } else {
     const change = action === "read" || action === "unread" ? { is_read: action === "read" } : { is_starred: action === "star" };
-    await updateMany(c.env, ids, change);
+    await updateMany(c.env, action === "read" ? (await conversationsOf(c.env, ids)).map((r) => r.id) : ids, change);
     await flash(c, { text: `${n} ${action === "read" || action === "unread" ? `marked as ${action}` : `${action}red`}.` });
   }
   return c.redirect(back, 303);
