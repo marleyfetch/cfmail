@@ -167,6 +167,17 @@ it("trusts only Email Routing's own result, not one the sender added", async () 
   expect(html).toContain("This message may not be from example.org.");
 });
 
+it("puts mail that fails DMARC in Spam, and verified mail in the Inbox", async () => {
+  expect((await getMessage(env, await routed("fail")))!.folder).toBe("spam");
+  expect((await getMessage(env, await routed("pass")))!.folder).toBe("inbox");
+});
+
+it("doesn't block a forged sender when its mail is reported", async () => {
+  const forged = await routed("fail", "Bank <alerts@bank.example>");
+  await call(`/m/${forged}/spam`, { method: "POST", headers: { cookie: await sessionCookie() } });
+  expect((await getMessage(env, await routed("pass", "Bank <alerts@bank.example>")))!.folder).toBe("inbox");
+});
+
 it("notes when the sender could not be verified either way", async () => {
   const html = await page(`/m/${await routed("none")}`);
   expect(html).toContain("cfmail couldn&#39;t verify that this message is from example.org.");

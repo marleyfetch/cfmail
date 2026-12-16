@@ -14,7 +14,11 @@ import {
   FOLDERS,
   type Folder,
   deleteDraft,
+  blockSenders,
   conversationsOf,
+  listBlocked,
+  sendersOf,
+  unblock,
   getDraft,
   getMessage,
   listDrafts,
@@ -155,6 +159,30 @@ app.post("/m/:id/move", async (c) => {
   await flash(c, { text, undo: byFolder(before) });
   return c.redirect(`/?folder=${before[0].folder}`, 303);
 });
+const reportSpam = async (c: Context<{ Bindings: Env }>, ids: string[]) => {
+  const before = await conversationsOf(c.env, ids);
+  const blocked = await blockSenders(c.env, before.map((r) => r.id));
+  await updateMany(c.env, before.map((r) => r.id), { folder: "spam" });
+  const from = blocked.length === 1 ? blocked[0] : `${blocked.length} senders`;
+  const text = `${ids.length === 1 ? "Reported as spam." : `${plural(ids.length)} reported as spam.`}${blocked.length ? ` New mail from ${from} goes to Spam.` : ""}`;
+  await flash(c, { text, undo: byFolder(before), unblock: blocked });
+  return before;
+};
+const notSpam = async (c: Context<{ Bindings: Env }>, ids: string[]) => {
+  const before = await conversationsOf(c.env, ids);
+  await unblock(c.env, await sendersOf(c.env, ids));
+  await updateMany(c.env, before.map((r) => r.id), { folder: "inbox" });
+  await flash(c, { text: `${ids.length === 1 ? "Moved" : `${plural(ids.length)} moved`} to Inbox. Their senders aren't blocked.`, undo: byFolder(before) });
+  return before;
+};
+app.post("/m/:id/spam", async (c) => {
+  const before = await reportSpam(c, [c.req.param("id")]);
+  return before.length ? c.redirect(`/?folder=${before[0].folder}`, 303) : c.notFound();
+});
+app.post("/m/:id/notspam", async (c) => {
+  const before = await notSpam(c, [c.req.param("id")]);
+  return before.length ? c.redirect(`/?folder=${before[0].folder}`, 303) : c.notFound();
+});
 app.post("/m/:id/unread", async (c) => {
   const m = await updateMessage(c.env, c.req.param("id"), { is_read: false });
   if (!m) return c.notFound();
@@ -174,14 +202,16 @@ app.post("/m/:id/delete", async (c) => {
   return c.redirect("/?folder=trash", 303);
 });
 
-const BulkAction = z.enum(["archive", "trash", "inbox", "read", "unread", "star", "unstar", "delete"]);
+const BulkAction = z.enum(["archive", "trash", "inbox", "read", "unread", "star", "unstar", "delete", "spam", "notspam"]);
 app.post("/bulk", async (c) => {
   const body = await c.req.parseBody({ all: true });
   const ids = z.array(z.string()).min(1).max(100).parse([body.id ?? []].flat());
   const action = BulkAction.parse(body.action);
   const back = backTo(body.back, "/");
   const n = plural(ids.length);
-  if (action === "archive" || action === "trash" || action === "inbox") {
+  if (action === "spam") await reportSpam(c, ids);
+  else if (action === "notspam") await notSpam(c, ids);
+  else if (action === "archive" || action === "trash" || action === "inbox") {
     const before = await conversationsOf(c.env, ids);
     await updateMany(c.env, before.map((r) => r.id), { folder: action });
     await flash(c, { text: `${n} ${moved(action)}.`, undo: byFolder(before) });
@@ -202,6 +232,7 @@ app.post("/restore", async (c) => {
   const groups: Partial<Record<Folder, string[]>> = {};
   for (const [id, folder] of pairs) (groups[z.enum(FOLDERS).parse(folder)] ??= []).push(id);
   for (const [folder, ids] of Object.entries(groups)) await updateMany(c.env, ids, { folder: folder as Folder });
+  await unblock(c.env, [body.unblock ?? []].flat().map((a) => z.string().parse(a)));
   await flash(c, { text: "Undone." });
   return c.redirect(backTo(body.back, `/?folder=${pairs[0]?.[1] ?? "inbox"}`), 303);
 });
@@ -301,13 +332,19 @@ app.get("/settings", async (c) => {
     deleteCookie(c, "newkey", FLASH);
     c.header("cache-control", "no-store");
   }
-  const [counts, keys, f] = await Promise.all([unreadCounts(c.env), listKeys(c.env), takeFlash(c)]);
-  return c.html(<SettingsPage counts={counts} keys={keys} newKey={newKey} flash={f} />);
+  const [counts, keys, f, blocked] = await Promise.all([unreadCounts(c.env), listKeys(c.env), takeFlash(c), listBlocked(c.env)]);
+  return c.html(<SettingsPage counts={counts} keys={keys} newKey={newKey} flash={f} blocked={blocked} />);
 });
 app.post("/settings/keys", async (c) => {
   const { name, read_only } = await c.req.parseBody();
   const { key } = await createKey(c.env, z.string().min(1).max(100).parse(name), read_only === "1");
   await setSignedCookie(c, "newkey", key, c.env.SESSION_SECRET, { ...FLASH, maxAge: 60 });
+  return c.redirect("/settings", 303);
+});
+app.post("/settings/unblock", async (c) => {
+  const { address } = await c.req.parseBody();
+  await unblock(c.env, [z.string().parse(address)]);
+  await flash(c, { text: `${address} is no longer blocked.` });
   return c.redirect("/settings", 303);
 });
 app.post("/settings/keys/:id/delete", async (c) => {

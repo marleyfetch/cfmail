@@ -1,4 +1,4 @@
-export const FOLDERS = ["inbox", "sent", "archive", "trash"] as const;
+export const FOLDERS = ["inbox", "sent", "archive", "trash", "spam"] as const;
 export type Folder = (typeof FOLDERS)[number];
 
 export type MessageSummary = {
@@ -96,7 +96,7 @@ export async function listMessages(
        FROM messages
        WHERE (?1 IS NULL OR folder = ?1)
          AND (?2 IS NULL OR id IN (SELECT id FROM search WHERE search MATCH ?2))
-         AND (?5 = 0 OR (is_starred = 1 AND folder <> 'trash'))
+         AND (?5 = 0 OR (is_starred = 1 AND folder NOT IN ('trash', 'spam')))
          AND (?6 IS NULL OR is_read = ?6)
          AND (?7 = 0 OR has_attachments = 1)
          AND (?8 IS NULL OR created_at < ?8)
@@ -207,6 +207,30 @@ export const conversationsOf = async (env: Env, ids: string[]) =>
       .bind(idList(ids))
       .all<{ id: string; folder: Folder }>()
   ).results;
+
+export const blockSenders = (env: Env, ids: string[]) =>
+  env.DB.prepare(
+    `INSERT OR IGNORE INTO blocked (address)
+     SELECT DISTINCT lower(from_addr) FROM messages
+     WHERE id IN (SELECT value FROM json_each(?)) AND folder <> 'sent' AND dmarc IS NOT 'fail' AND from_addr <> ''
+     RETURNING address`,
+  )
+    .bind(idList(ids))
+    .all<{ address: string }>()
+    .then((r) => r.results.map((b) => b.address));
+
+export const unblock = (env: Env, addresses: string[]) =>
+  env.DB.prepare("DELETE FROM blocked WHERE address IN (SELECT lower(value) FROM json_each(?))").bind(idList(addresses)).run();
+
+export const sendersOf = async (env: Env, ids: string[]) =>
+  (
+    await env.DB.prepare("SELECT DISTINCT from_addr AS a FROM messages WHERE id IN (SELECT value FROM json_each(?))")
+      .bind(idList(ids))
+      .all<{ a: string }>()
+  ).results.map((r) => r.a);
+
+export const listBlocked = async (env: Env) =>
+  (await env.DB.prepare("SELECT address FROM blocked ORDER BY address").all<{ address: string }>()).results.map((r) => r.address);
 
 export const foldersOf = async (env: Env, ids: string[]) =>
   (

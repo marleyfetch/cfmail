@@ -103,6 +103,8 @@ Open `https://mail.<your-domain>` and sign in with the admin password. Press `?`
 
 Search covers the subject, people and the whole body, and takes Gmail's operators: `from:`, `to:`, `subject:`, `"exact phrase"`, `has:attachment`, `in:archive`, `is:unread`, `is:starred`, `before:2026-04-01`, `after:2026-04-01`.
 
+Mail that fails DMARC goes to Spam. "Report spam" also sends that sender's future mail to Spam; "Not spam" and Settings undo it.
+
 ### REST API
 
 Create a key under **Settings** and send it as `Authorization: Bearer <key>`. A read-only key can list and read mail, but any request that would send, change or delete mail gets a 403.

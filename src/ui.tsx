@@ -125,6 +125,9 @@ button.star:hover{background:var(--accent-wash)}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:.35rem 1rem;margin:0 0 1rem}
 .keys dt{display:flex;gap:.25rem;margin:0}
 .keys dd{margin:0}
+.blocked{list-style:none;padding:0}
+.blocked li{display:flex;align-items:center;justify-content:space-between;gap:1rem;list-style:none}
+.blocked form{margin:0}
 .notice.warning{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .thread{margin:0 0 1.25rem;padding:0;list-style:none;border:1px solid var(--rule);border-radius:var(--pico-border-radius)}
 .thread li{list-style:none;margin:0;padding:0}
@@ -143,7 +146,7 @@ iframe.html{display:block;width:100%;height:70vh;border:1px solid var(--rule);bo
 main.main{grid-area:main;overflow-y:auto;padding:1rem;background:var(--surface)}
 main.main>*{max-width:46rem}
 [role=group] button{white-space:nowrap}
-main.main h1{font-size:1.3rem}
+main.main h1,.main h2{font-size:1.3rem}
 .envelope{display:grid;grid-template-columns:4rem 1fr;align-items:center;column-gap:.6rem;border-bottom:1px solid var(--rule);margin-bottom:1rem}
 .envelope label{color:var(--slate);font-size:.9rem;margin:0}
 .envelope input{margin:.2rem 0}
@@ -217,8 +220,8 @@ const Avatar = ({ name, address }: { name: string; address: string }) => {
 
 type Counts = Partial<Record<Folder | "drafts", number>>;
 export type View = Folder | "starred" | "drafts";
-export type Flash = { text: string; undo?: Partial<Record<Folder, string[]>>; view?: string };
-const VIEWS: View[] = ["inbox", "starred", "drafts", "sent", "archive", "trash"];
+export type Flash = { text: string; undo?: Partial<Record<Folder, string[]>>; unblock?: string[]; view?: string };
+const VIEWS: View[] = ["inbox", "starred", "drafts", "sent", "archive", "spam", "trash"];
 
 const Toast = ({ flash }: { flash?: Flash }) =>
   flash ? (
@@ -230,6 +233,9 @@ const Toast = ({ flash }: { flash?: Flash }) =>
           {Object.entries(flash.undo).flatMap(([folder, ids]) =>
             ids!.map((id) => <input type="hidden" name="restore" value={`${id}:${folder}`} />),
           )}
+          {flash.unblock?.map((a) => (
+            <input type="hidden" name="unblock" value={a} />
+          ))}
           <button type="submit">Undo</button>
         </form>
       )}
@@ -280,6 +286,7 @@ const SHORTCUTS: [string[], string][] = [
   [["x"], "Select the message"],
   [["e"], "Archive"],
   [["#"], "Trash"],
+  [["!"], "Report spam"],
   [["s"], "Star or unstar"],
   [["U"], "Mark unread"],
   [["I"], "Mark read, for selected messages"],
@@ -307,7 +314,7 @@ const Shortcuts = () => (
         </>
       ))}
     </dl>
-    <p>With messages selected, e, #, s, U and I act on all of them.</p>
+    <p>With messages selected, e, #, !, s, U and I act on all of them.</p>
   </div>
 );
 
@@ -415,6 +422,15 @@ const MoveButton = ({ id, to }: { id: string; to: Folder }) => (
   </form>
 );
 
+const SpamButton = ({ m }: { m: Message }) =>
+  m.folder === "sent" ? null : (
+    <form method="post" action={`/m/${m.id}/${m.folder === "spam" ? "notspam" : "spam"}`}>
+      <button type="submit" class="secondary outline" data-key={m.folder === "spam" ? undefined : "!"}>
+        {m.folder === "spam" ? "Not spam" : "Report spam"}
+      </button>
+    </form>
+  );
+
 const SenderWarnings = ({ m }: { m: Message }) => {
   const domain = m.from_addr.split("@")[1];
   const shownAddress = m.from_name?.match(/[^\s<>"]+@[^\s<>"]+/)?.[0];
@@ -443,7 +459,7 @@ const SenderWarnings = ({ m }: { m: Message }) => {
 const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
   const subject = m.subject || "(no subject)";
   const moves = (["inbox", "archive", "trash"] as const).filter(
-    (f) => f !== m.folder && !(f === "inbox" && m.folder === "sent"),
+    (f) => f !== m.folder && !(f === "inbox" && (m.folder === "sent" || m.folder === "spam")),
   );
   return (
     <article class="read" aria-label={subject}>
@@ -495,6 +511,7 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
           {moves.map((to) => (
             <MoveButton id={m.id} to={to} />
           ))}
+          <SpamButton m={m} />
           {m.folder !== "sent" && (
             <form method="post" action={`/m/${m.id}/unread`}>
               <button type="submit" class="secondary outline" data-key="U">
@@ -567,13 +584,14 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
   );
 };
 
-const BULK_KEYS: Record<string, string> = { archive: "e", trash: "#", read: "I", unread: "U", star: "s", unstar: "s" };
+const BULK_KEYS: Record<string, string> = { archive: "e", trash: "#", read: "I", unread: "U", star: "s", unstar: "s", spam: "!" };
 
 const BULK: Record<View | "search", [string, string][]> = {
-  inbox: [["archive", "Archive"], ["trash", "Trash"], ["read", "Read"], ["unread", "Unread"], ["star", "Star"]],
+  inbox: [["archive", "Archive"], ["trash", "Trash"], ["spam", "Report spam"], ["read", "Read"], ["unread", "Unread"], ["star", "Star"]],
   starred: [["unstar", "Remove star"], ["archive", "Archive"], ["trash", "Trash"], ["read", "Read"]],
   sent: [["trash", "Trash"], ["star", "Star"]],
-  archive: [["inbox", "Move to Inbox"], ["trash", "Trash"], ["read", "Read"], ["unread", "Unread"]],
+  archive: [["inbox", "Move to Inbox"], ["trash", "Trash"], ["spam", "Report spam"], ["read", "Read"], ["unread", "Unread"]],
+  spam: [["notspam", "Not spam"], ["trash", "Trash"]],
   trash: [["inbox", "Move to Inbox"]],
   drafts: [],
   search: [["archive", "Archive"], ["trash", "Trash"], ["read", "Read"], ["unread", "Unread"]],
@@ -837,11 +855,13 @@ export const SettingsPage = ({
   keys,
   newKey,
   flash,
+  blocked,
 }: {
   counts: Counts;
   keys: KeyRow[];
   newKey?: string;
   flash?: Flash;
+  blocked: string[];
 }) => (
   <Page title="Settings" bodyClass="page">
     <Chrome current="settings" counts={counts} flash={flash} />
@@ -922,6 +942,24 @@ export const SettingsPage = ({
         </div>
       ) : (
         <p class="empty">No keys yet. Create one to connect an app or assistant.</p>
+      )}
+      <h2>Blocked senders</h2>
+      {blocked.length ? (
+        <ul class="blocked">
+          {blocked.map((a) => (
+            <li>
+              <span>{a}</span>
+              <form method="post" action="/settings/unblock">
+                <input type="hidden" name="address" value={a} />
+                <button type="submit" class="quiet">
+                  Unblock
+                </button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="empty">No one. Report a message as spam to send its sender's future mail to Spam.</p>
       )}
       <p class="empty">cfmail {version}</p>
     </main>

@@ -34,7 +34,9 @@ export async function storeInbound(env: Env, raw: Uint8Array): Promise<string> {
     env.DB.prepare(
       `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, dmarc, thread_id, from_addr, from_name,
          to_json, cc_json, subject, snippet, text, html, raw_key, size, has_attachments, created_at)
-       VALUES (?1, 'inbox', ?2, ?3, ?17, ?18,
+       VALUES (?1,
+         CASE WHEN ?18 = 'fail' OR EXISTS (SELECT 1 FROM blocked WHERE address = lower(?5)) THEN 'spam' ELSE 'inbox' END,
+         ?2, ?3, ?17, ?18,
          COALESCE((SELECT thread_id FROM messages
                    WHERE message_id IN (SELECT value FROM json_each(?4))
                    ORDER BY created_at LIMIT 1), ?1),
