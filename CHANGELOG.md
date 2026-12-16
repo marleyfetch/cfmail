@@ -8,9 +8,11 @@ cfmail follows [Semantic Versioning](https://semver.org). Each release is a git 
 
 While the version is 0.x, a minor release may still include a breaking change. Its entry here will say so.
 
-## Unreleased
+## 0.2.0
 
 Updating runs eight database migrations; setup applies them. One rebuilds the messages table to add the Spam folder, so on a large mailbox it takes a little longer.
+
+Reading:
 
 - The list shows conversations: one row per thread, with a count. Opening one marks all of it read, and archiving, trashing or reporting moves the whole conversation in that folder. The REST API and MCP still list single messages.
 - Search covers the whole body, not the first 200 characters, matches the start of words, and takes Gmail's operators: `from:`, `to:`, `subject:`, `"phrase"`, `has:attachment`, `in:`, `is:unread`, `is:read`, `is:starred`, `before:`, `after:`.
@@ -18,6 +20,8 @@ Updating runs eight database migrations; setup applies them. One rebuilds the me
 - A Spam folder. Mail that fails DMARC lands there. "Report spam" moves a conversation there and sends that sender's future mail there too, unless the message failed DMARC, since its sender was forged. "Not spam" moves it back and unblocks the sender, and Settings lists blocked senders.
 - One-click unsubscribe, for verified senders whose mail supports RFC 8058.
 - Shown images load through your Worker, so senders don't see your IP address. "Always show images from this sender" works for senders that passed DMARC.
+
+Safety:
 
 - Warns when a message fails its domain's DMARC check, notes when the sender couldn't be verified, and warns when the sender's name is a different email address. Only the result Email Routing adds is trusted, never one inside the message.
 - Read-only API keys. Over MCP they offer only `list_messages` and `get_message`; over REST, anything but reading gets a 403.
