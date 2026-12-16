@@ -15,6 +15,16 @@ if(!h){h=document.createElement("input");h.type="hidden";h.name="draft";form.app
 h.value=id;last=state();status.textContent="Draft saved";history.replaceState(null,"","/compose?draft="+id)};
 form.addEventListener("input",()=>{status.textContent="";clearTimeout(timer);timer=setTimeout(save,1500)});
 form.addEventListener("submit",()=>{leaving=true;clearTimeout(timer)});
-addEventListener("beforeunload",(e)=>{if(!leaving&&state()!==last)e.preventDefault()})}`;
+addEventListener("beforeunload",(e)=>{if(!leaving&&state()!==last)e.preventDefault()})}
+addEventListener("keydown",(e)=>{if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest("input,textarea,select,[contenteditable]"))return;
+const rows=[...document.querySelectorAll("#bulk li > a[href^='/m/']")],i=rows.indexOf(document.activeElement);
+let el;
+if(e.key==="?")el={click:()=>document.getElementById("keys").togglePopover()};
+else if(e.key==="j"||e.key==="k"){const at=i<0?rows.findIndex((a)=>a.ariaCurrent):i;el={click:()=>rows[Math.min(rows.length-1,Math.max(0,at+(e.key==="j"?1:-1)))]?.focus()}}
+else if(e.key==="o"&&i>=0)el=rows[i];
+else if(e.key==="x"&&i>=0)el=rows[i].parentElement.querySelector("input[name=id]");
+else{const k="[data-key='"+CSS.escape(e.key)+"']",scope=document.querySelector("#bulk :checked")?document.querySelector(".bulk"):document.querySelector("article.read");
+el=scope?.querySelector(k)||[...document.querySelectorAll(k)].find((x)=>!x.closest(".bulk,article.read"))}
+if(!el)return;e.preventDefault();el.tagName==="INPUT"&&el.type!=="checkbox"?el.focus():el.click()})`;
 
 export const appJsVersion = [...appJs].reduce((h, ch) => (h * 33 + ch.charCodeAt(0)) >>> 0, 5381).toString(36);

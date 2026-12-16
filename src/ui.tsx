@@ -121,6 +121,9 @@ button.star:hover{background:var(--accent-wash)}
 @media (prefers-reduced-motion:reduce){.toast{animation:none}}
 .notice{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;font-size:.875rem;color:var(--ink);background:var(--accent-wash);padding:.5rem .8rem;border-radius:var(--pico-border-radius);margin-bottom:1rem}
 .notice a{font-weight:650}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:.35rem 1rem;margin:0 0 1rem}
+.keys dt{display:flex;gap:.25rem;margin:0}
+.keys dd{margin:0}
 .notice.warning{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .thread{margin:0 0 1.25rem;padding:0;list-style:none;border:1px solid var(--rule);border-radius:var(--pico-border-radius)}
 .thread li{list-style:none;margin:0;padding:0}
@@ -270,6 +273,43 @@ const Page = ({ title, bodyClass, children }: { title: string; bodyClass?: strin
   </html>
 );
 
+const SHORTCUTS: [string[], string][] = [
+  [["j", "k"], "Next or previous message in the list"],
+  [["o"], "Open the message"],
+  [["x"], "Select the message"],
+  [["e"], "Archive"],
+  [["#"], "Trash"],
+  [["s"], "Star or unstar"],
+  [["U"], "Mark unread"],
+  [["I"], "Mark read, for selected messages"],
+  [["r"], "Reply"],
+  [["a"], "Reply all"],
+  [["f"], "Forward"],
+  [["c"], "Compose"],
+  [["/"], "Search"],
+  [["u"], "Back to the list"],
+  [["?"], "Show these shortcuts"],
+];
+
+const Shortcuts = () => (
+  <div id="keys" popover="auto" class="confirm" role="dialog" aria-labelledby="keys-title">
+    <h2 id="keys-title">Keyboard shortcuts</h2>
+    <dl class="keys">
+      {SHORTCUTS.map(([keys, what]) => (
+        <>
+          <dt>
+            {keys.map((k) => (
+              <kbd>{k}</kbd>
+            ))}
+          </dt>
+          <dd>{what}</dd>
+        </>
+      ))}
+    </dl>
+    <p>With messages selected, e, #, s, U and I act on all of them.</p>
+  </div>
+);
+
 const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "settings"; counts: Counts; flash?: Flash }) => (
   <>
     <header class="top">
@@ -277,7 +317,7 @@ const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "s
         cfmail
       </a>
       <form class="search" method="get" action="/" role="search">
-        <input type="search" name="q" value={q ?? ""} placeholder="Search mail" aria-label="Search mail" accesskey="/" />
+        <input type="search" name="q" value={q ?? ""} placeholder="Search mail" aria-label="Search mail" data-key="/" />
       </form>
       <form class="out" method="post" action="/logout">
         <button type="submit" class="quiet">
@@ -285,8 +325,9 @@ const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "s
         </button>
       </form>
     </header>
+    <Shortcuts />
     <nav class="nav" aria-label="Mailboxes">
-      <a href="/compose" role="button" class="compose" accesskey="c">
+      <a href="/compose" role="button" class="compose" data-key="c">
         Compose
       </a>
       <ul>
@@ -366,7 +407,7 @@ const MoveButton = ({ id, to }: { id: string; to: Folder }) => (
     <button
       type="submit"
       class="secondary outline"
-      accesskey={to === "archive" ? "e" : to === "trash" ? "#" : undefined}
+      data-key={to === "archive" ? "e" : to === "trash" ? "#" : undefined}
     >
       {to === "inbox" ? "Move to Inbox" : to === "archive" ? "Archive" : "Trash"}
     </button>
@@ -405,7 +446,7 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
   );
   return (
     <article class="read" aria-label={subject}>
-      <a class="back" href={`/?folder=${m.folder}`}>
+      <a class="back" href={`/?folder=${m.folder}`} data-key="u">
         ← {label(m.folder)}
       </a>
       <div class="subject">
@@ -416,7 +457,7 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
             class={m.is_starred ? "star on" : "star"}
             aria-pressed={m.is_starred ? "true" : "false"}
             title={m.is_starred ? "Remove star" : "Star"}
-            accesskey="s"
+            data-key="s"
           >
             <span aria-hidden="true">{m.is_starred ? "★" : "☆"}</span>
             <span class="sr">Starred</span>
@@ -437,15 +478,15 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
       <SenderWarnings m={m} />
       <div class="tools">
         <div class="respond">
-          <a href={`/compose?reply=${m.id}`} role="button" accesskey="r">
+          <a href={`/compose?reply=${m.id}`} role="button" data-key="r">
             Reply
           </a>
           {replyAll && (
-            <a href={`/compose?reply=${m.id}&all=1`} role="button" class="secondary outline" accesskey="a">
+            <a href={`/compose?reply=${m.id}&all=1`} role="button" class="secondary outline" data-key="a">
               Reply all
             </a>
           )}
-          <a href={`/compose?forward=${m.id}`} role="button" class="secondary outline" accesskey="f">
+          <a href={`/compose?forward=${m.id}`} role="button" class="secondary outline" data-key="f">
             Forward
           </a>
         </div>
@@ -455,7 +496,7 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
           ))}
           {m.folder !== "sent" && (
             <form method="post" action={`/m/${m.id}/unread`}>
-              <button type="submit" class="secondary outline" accesskey="u">
+              <button type="submit" class="secondary outline" data-key="U">
                 Mark unread
               </button>
             </form>
@@ -524,6 +565,8 @@ const Reader = ({ m, attachments, thread, images, replyAll }: Open) => {
     </article>
   );
 };
+
+const BULK_KEYS: Record<string, string> = { archive: "e", trash: "#", read: "I", unread: "U", star: "s", unstar: "s" };
 
 const BULK: Record<View | "search", [string, string][]> = {
   inbox: [["archive", "Archive"], ["trash", "Trash"], ["read", "Read"], ["unread", "Unread"], ["star", "Star"]],
@@ -635,7 +678,7 @@ export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, o
               <input type="checkbox" class="all" aria-label="Select all on this page" hidden />
               <span class="n" aria-hidden="true" />
               {BULK[q ? "search" : folder].map(([action, text]) => (
-                <button type="submit" name="action" value={action} class="secondary outline">
+                <button type="submit" name="action" value={action} class="secondary outline" data-key={BULK_KEYS[action]}>
                   {text}
                 </button>
               ))}

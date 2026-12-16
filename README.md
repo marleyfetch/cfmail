@@ -99,7 +99,7 @@ Settings shows the version you're running.
 
 ## Using it
 
-Open `https://mail.<your-domain>` and sign in with the admin password.
+Open `https://mail.<your-domain>` and sign in with the admin password. Press `?` for keyboard shortcuts; they're Gmail's.
 
 ### REST API
 
