@@ -28,7 +28,7 @@ Fix what the security review found, and make mail threading correct, before addi
 - **Keyboard shortcuts.** Use Gmail's keys so people's habits carry over: `j`/`k` next and previous, `o` open, `e` archive, `#` trash, `r` reply, `a` reply all, `f` forward, `c` compose, `/` search, `s` star, `u` back to the list, `?` shows the list.
 - **Spam and blocking.** Add a Spam folder, "Report spam" and "Not spam", and blocking a sender. To start, move mail that fails DMARC to Spam; scoring content comes later, if at all.
 - **One-click unsubscribe.** When a newsletter has `List-Unsubscribe` with `List-Unsubscribe-Post` (RFC 8058), show an Unsubscribe button next to the sender.
-- **Private image loading.** When you choose to show images, load them through the Worker, so the sender learns neither your IP address nor exactly when you opened the message. Add "Always show images from this sender".
+- **Private image loading.** When you choose to show images, load them through the Worker, so the sender doesn't learn your IP address. Fetching them when mail arrives would also hide when you opened it. Add "Always show images from this sender".
 
 ## 0.4: writing
 
