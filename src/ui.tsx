@@ -46,7 +46,10 @@ nav.nav li a:hover{background:var(--accent-wash)}
 nav.nav li a[aria-current]{background:var(--accent-wash);color:var(--accent);font-weight:650}
 .nav .count{font-size:.8rem;font-weight:650;color:var(--accent)}
 .who .count{margin-left:.4rem;font-weight:400;color:var(--slate)}
-nav.nav hr{display:none}
+nav.nav .folders{display:flex;order:-1;padding:.45rem;color:var(--ink);anchor-name:--folders}
+nav.nav ul[popover]{position-anchor:--folders;inset:auto;top:anchor(bottom);left:anchor(left);margin:.3rem 0 0;display:none;min-width:12rem;padding:.3rem;border:1px solid var(--rule);border-radius:var(--pico-border-radius);background:var(--surface);color:var(--ink);box-shadow:0 .5rem 1.5rem #0003}
+nav.nav ul:popover-open{display:block}
+nav.nav hr{margin:.3rem .4rem;border-color:var(--rule)}
 .list{grid-area:list;margin:0;display:flex;flex-direction:column;background:var(--surface);min-height:0;min-width:0}
 .list .head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;min-height:3rem;padding:.4rem .6rem .4rem 1rem;border-bottom:1px solid var(--rule)}
 .list h1{font-size:1rem;margin:0}
@@ -168,6 +171,9 @@ code.key{word-break:break-all}
  .read h2{font-size:1.65rem}
  .top{gap:1rem;padding:.55rem 1rem}
  .toast{left:1.25rem;transform:none}
+ nav.nav .folders{display:none}
+ nav.nav ul[popover]{display:flex;position:static;min-width:0;margin:0;padding:0;border:0;background:none;box-shadow:none;overflow:visible}
+ nav.nav hr{display:none}
  main.main{padding:1.5rem 2rem}
 }
 @media (min-width:1100px){
@@ -176,7 +182,7 @@ code.key{word-break:break-all}
  .brand{width:10.5rem}
  nav.nav{display:block;padding:.75rem .6rem;border-bottom:0;overflow-y:auto}
  nav.nav .compose{display:block;width:100%;margin:0 0 .9rem}
- nav.nav ul{display:block}
+ nav.nav ul[popover]{display:block}
  nav.nav li a{margin:0 0 .1rem}
  nav.nav hr{display:block;margin:.6rem .4rem;border-color:var(--rule)}
  .list,main.main{border-left:1px solid var(--rule)}
@@ -339,7 +345,8 @@ const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "s
       <a href="/compose" role="button" class="compose" data-key="c">
         Compose
       </a>
-      <ul>
+      <button type="button" class="folders quiet" popovertarget="folders" aria-label="Folders"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg></button>
+      <ul id="folders" popover="auto">
         {VIEWS.map((f) => (
           <li>
             <a href={`/?folder=${f}`} aria-current={f === current ? "page" : undefined}>

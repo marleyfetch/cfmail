@@ -179,3 +179,7 @@ hi
   expect(html).toMatch(/<title>Inbox \(\d+\) · cfmail<\/title>/);
   expect(html).toMatch(/With file[\s\S]*?aria-label="Has attachments"|aria-label="Has attachments"[\s\S]*?With file/);
 });
+
+it("puts the folders behind a menu button", async () => {
+  expect(await page("/?folder=archive")).toMatch(/<button[^>]*popovertarget="folders"[^>]*aria-label="Folders"[^>]*><svg[\s\S]*?<\/svg><\/button>[\s\S]*?<ul id="folders" popover="auto">/);
+});
