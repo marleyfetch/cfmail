@@ -8,6 +8,11 @@ cfmail follows [Semantic Versioning](https://semver.org). Each release is a git 
 
 While the version is 0.x, a minor release may still include a breaking change. Its entry here will say so.
 
+## 0.2.2
+
+- A new look, with cfmail's own stylesheet in place of Pico. Pages are lighter, and the folder list, reader, compose and Settings are easier to scan, in light and dark mode.
+- On phones, the folders open from a menu button instead of a bar you had to scroll sideways.
+
 ## 0.2.1
 
 - Images pasted into a message, which arrive as inline parts with a Content-ID, now show in the reader. They never did before.
