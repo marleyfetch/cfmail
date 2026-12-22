@@ -119,11 +119,11 @@ ok
   expect(res.headers.get("location")).toBe("/?folder=inbox");
 });
 
-it("serves the stylesheet from the worker", async () => {
-  const res = await call("/pico.css");
-  expect(res.status).toBe(200);
-  expect(res.headers.get("content-type")).toContain("text/css");
-  expect(await res.text()).toContain("--pico-");
+it("styles pages with its own stylesheet only", async () => {
+  const html = await (await call("/", { headers: { cookie: await sessionCookie() } })).text();
+  expect(html).not.toContain('rel="stylesheet"');
+  expect(html).toContain("<style>");
+  expect((await call("/pico.css", { headers: { cookie: await sessionCookie() } })).status).toBe(404);
 });
 
 it("loads a same-origin script that shows times in the browser's timezone", async () => {

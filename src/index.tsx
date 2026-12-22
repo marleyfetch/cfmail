@@ -2,7 +2,6 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
-import pico from "@picocss/pico/css/pico.min.css?raw";
 import { api } from "./api";
 import { appJs } from "./app-js";
 import { mcp } from "./mcp";
@@ -91,9 +90,6 @@ app.post("/logout", async (c) => {
   return c.redirect("/login");
 });
 
-app.get("/pico.css", (c) =>
-  c.body(pico, 200, { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=86400" }),
-);
 app.get("/app.js", (c) =>
   c.body(appJs, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" }),
 );
