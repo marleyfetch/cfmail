@@ -57,6 +57,12 @@ const app = new Hono<{ Bindings: Env }>();
 // Before the session check and the page headers: the sandboxed message frame has an opaque origin and may not send
 // cookies, so the signature is the permission and the response sets its own headers.
 app.get("/img/:sig", (c) => fetchImage(c.env.SESSION_SECRET, c.req.param("sig"), c.req.query("u") ?? ""));
+// Cloudflare's Web Analytics injects a script into HTML it may transform, which the CSP then blocks.
+app.use(async (c, next) => {
+  await next();
+  if (c.res.headers.get("content-type")?.startsWith("text/html"))
+    c.res.headers.set("cache-control", [c.res.headers.get("cache-control"), "no-transform"].filter(Boolean).join(", "));
+});
 app.use(csrf());
 app.use(
   secureHeaders({

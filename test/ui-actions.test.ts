@@ -86,6 +86,7 @@ it("creates an API key, shows it once, and deletes it", async () => {
   const shown = await call("/settings", { headers: { cookie: `${await sessionCookie()}; ${flash}` } });
   const key = (await shown.text()).match(/cfm_[0-9a-f]{48}/)![0];
   expect(shown.headers.get("set-cookie")).toMatch(/^newkey=;.*Max-Age=0/);
+  expect(shown.headers.get("cache-control")).toBe("no-store, no-transform");
 
   const settings = await page("/settings");
   expect(settings).toContain("laptop");
@@ -124,6 +125,11 @@ it("styles pages with its own stylesheet only", async () => {
   expect(html).not.toContain('rel="stylesheet"');
   expect(html).toContain("<style>");
   expect((await call("/pico.css", { headers: { cookie: await sessionCookie() } })).status).toBe(404);
+});
+
+it("asks Cloudflare not to inject scripts into pages", async () => {
+  expect((await call("/login")).headers.get("cache-control")).toBe("no-transform");
+  expect((await call("/", { headers: { cookie: await sessionCookie() } })).headers.get("cache-control")).toBe("no-transform");
 });
 
 it("loads a same-origin script that shows times in the browser's timezone", async () => {
