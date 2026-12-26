@@ -36,6 +36,16 @@ export type Attachment = { id: string; filename: string | null; content_type: st
 const SUMMARY = `id, folder, thread_id, from_addr, from_name, to_json, subject, snippet, is_read, is_starred,
   has_attachments, created_at`;
 
+// One word for the whole message: a single failure outweighs any number of deliveries.
+const DELIVERY = `SELECT CASE
+    WHEN SUM(status IN ('bounced', 'failed', 'rejected')) THEN 'failed'
+    WHEN SUM(status = 'deferred') THEN 'delayed'
+    WHEN SUM(status = 'sent') THEN 'sent'
+    WHEN COUNT(*) THEN 'delivered' END
+  FROM deliveries WHERE message_id = m.id`;
+
+export type ListedMessage = MessageSummary & { count?: number; delivery: "failed" | "delayed" | "sent" | "delivered" | null };
+
 type Search = {
   match: string | null;
   folder?: string;
@@ -93,7 +103,7 @@ export async function listMessages(
   const s = parseSearch(q ?? "");
   // ponytail: the window runs over every matching row before paging; keep a latest-per-thread table if mailboxes reach ~100k messages.
   const { results } = await env.DB.prepare(
-    `SELECT ${SUMMARY}${threads ? ", count" : ""} FROM (
+    `SELECT ${SUMMARY}${threads ? ", count" : ""}, (${DELIVERY}) AS delivery FROM (
        SELECT ${SUMMARY.replace("is_read", "MIN(is_read) OVER t AS is_read")}, COUNT(*) OVER t AS count,
          ROW_NUMBER() OVER (PARTITION BY CASE WHEN ?10 THEN thread_id ELSE id END ORDER BY created_at DESC) AS n
        FROM messages
@@ -105,7 +115,7 @@ export async function listMessages(
          AND (?8 IS NULL OR created_at < ?8)
          AND (?9 IS NULL OR created_at >= ?9)
        WINDOW t AS (PARTITION BY CASE WHEN ?10 THEN thread_id ELSE id END)
-     )
+     ) m
      WHERE n = 1 AND (?3 IS NULL OR created_at < ?3)
      ORDER BY created_at DESC LIMIT ?4`,
   )
@@ -121,7 +131,7 @@ export async function listMessages(
       s.after ?? null,
       threads ? 1 : 0,
     )
-    .all<MessageSummary & { count?: number }>();
+    .all<ListedMessage>();
   const more = results.length > limit;
   const messages = results.slice(0, limit);
   return { messages, cursor: more ? String(messages.at(-1)!.created_at) : null };
@@ -176,6 +186,41 @@ export const listAttachments = async (env: Env, messageId: string) =>
       .bind(messageId)
       .all<Omit<Attachment, "r2_key">>()
   ).results;
+
+export type Delivery = {
+  recipient: string;
+  status: "sent" | "deferred" | "delivered" | "complained" | "bounced" | "failed" | "rejected";
+  detail: string | null;
+};
+
+export const listDeliveries = async (env: Env, messageId: string) =>
+  (
+    await env.DB.prepare("SELECT recipient, status, detail FROM deliveries WHERE message_id = ? ORDER BY recipient")
+      .bind(messageId)
+      .all<Delivery>()
+  ).results;
+
+export const angled = (messageId: string) => (messageId.startsWith("<") ? messageId : `<${messageId}>`);
+
+export async function recordDelivery(
+  env: Env,
+  d: { messageId: string; recipient: string; status: string; detail: string | null; at: number },
+) {
+  const args = [angled(d.messageId), d.recipient, d.status, d.at] as const;
+  const [, updated] = await env.DB.batch([
+    // Reports can arrive twice, so only a change of status marks the message unread.
+    env.DB.prepare(
+      `UPDATE messages SET is_read = 0
+       WHERE message_id = ?1 AND ?3 IN ('bounced', 'failed', 'rejected')
+         AND id IN (SELECT message_id FROM deliveries WHERE recipient = lower(?2) AND status <> ?3 AND at <= ?4)`,
+    ).bind(...args),
+    env.DB.prepare(
+      `UPDATE deliveries SET status = iif(at <= ?4, ?3, status), detail = iif(at <= ?4, ?5, detail), at = max(at, ?4)
+       WHERE recipient = lower(?2) AND message_id IN (SELECT id FROM messages WHERE message_id = ?1)`,
+    ).bind(...args, d.detail),
+  ]);
+  return updated.meta.changes > 0;
+}
 
 export const getAttachment = (env: Env, id: string) =>
   env.DB.prepare("SELECT * FROM attachments WHERE id = ?").bind(id).first<Attachment>();

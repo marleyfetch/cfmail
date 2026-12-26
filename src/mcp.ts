@@ -3,7 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { Hono } from "hono";
 import { z } from "zod";
 import { type Auth, requireKey } from "./auth";
-import { FOLDERS, getMessage, listAttachments, listMessages, updateMessage } from "./db";
+import { FOLDERS, getMessage, listAttachments, listDeliveries, listMessages, updateMessage } from "./db";
 import { defaultFrom, replyDefaults, SendBody, sendMail } from "./send";
 
 const result = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data) }] });
@@ -30,13 +30,13 @@ function server(env: Env, readOnly: boolean) {
   s.registerTool(
     "get_message",
     {
-      description: "Read one message: headers, text and HTML body, and attachment names and ids.",
+      description: "Read one message: headers, text and HTML body, attachment names and ids, and for sent mail whether it reached each recipient.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
     async ({ id }) => {
       const m = await getMessage(env, id);
-      return m ? result({ ...m, attachments: await listAttachments(env, id) }) : notFound;
+      return m ? result({ ...m, attachments: await listAttachments(env, id), deliveries: await listDeliveries(env, id) }) : notFound;
     },
   );
 

@@ -6,6 +6,7 @@ A small, self-hosted mail client that runs entirely in your own Cloudflare accou
 - **Sending:** Cloudflare Email Sending.
 - **Storage:** D1 holds the messages, R2 holds the raw mail and attachments.
 - **Undo send:** a Durable Object holds each message you send for a few seconds, so you can take it back.
+- **Delivery status:** Email Sending reports each delivery to a queue, so Sent shows what arrived, what is delayed and what bounced.
 - **Web UI:** a server-rendered page that works on phones. HTML mail opens in a sandbox and remote images are blocked until you ask for them; then they load through your Worker, so the sender doesn't see your IP address.
 - **REST API** at `/api` and an **MCP server** at `/mcp`, both using API keys.
 
@@ -24,7 +25,7 @@ One person, one domain. There are no user accounts beyond the admin password.
 | Workers Paid | $5/month |
 | Email Sending | 3,000 emails/month included, then $0.35 per 1,000 |
 | Email Routing | free |
-| D1 and R2 | well inside the included usage for one person's mail |
+| D1, R2 and Queues | well inside the included usage for one person's mail |
 
 Email Sending is for your own transactional mail and replies, not newsletters or bulk sends. A new account starts with a daily sending quota that grows over time.
 
@@ -64,9 +65,10 @@ Setup runs in two halves.
 Setup will make these changes in the Cloudflare account "Your Account":
   • Turn on Email Routing for example.com (adds MX, SPF and DKIM records)
   • Turn on Email Sending for example.com (adds cf-bounce.example.com records, and DMARC if you have none)
-  • Create the cfmail Worker at https://mail.example.com, a D1 database and an R2 bucket
+  • Create the cfmail Worker at https://mail.example.com, a D1 database, an R2 bucket and a Durable Object
   • Route mail for *@example.com to the Worker
   • Create the database tables
+  • Create a cfmail queue and have Email Sending report deliveries for example.com to it
 Nothing else in the account is changed.
 
 Continue? [y/N]
@@ -122,7 +124,7 @@ curl https://mail.example.com/api/send -H "Authorization: Bearer $KEY" -H "conte
 | | |
 |---|---|
 | `GET /api/messages?folder=&q=&cursor=&limit=` | list or search, newest first |
-| `GET /api/messages/:id` | one message with its attachments |
+| `GET /api/messages/:id` | one message with its attachments and, if you sent it, the delivery status for each recipient |
 | `PATCH /api/messages/:id` | `{ is_read, is_starred, folder }` |
 | `DELETE /api/messages/:id` | move to Trash, or delete for good if already there |
 | `GET /api/messages/:id/raw` | the original `.eml` |
@@ -159,6 +161,8 @@ Apply migrations locally first: `npx cf d1 migrations apply <databaseId> --local
 
 ```bash
 npx cf workers delete cfmail
+npx cf queues list                                # find the cfmail queue's ID, then:
+npx cf queues delete <queueId>
 npx cf d1 delete <databaseId>                     # from cfmail.json; deletes all stored mail
 npx cf r2 buckets delete cfmail                   # empty the bucket first
 npx cf email-routing disable --zone <your-domain> # only if nothing else uses Email Routing

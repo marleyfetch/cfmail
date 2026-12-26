@@ -10,8 +10,9 @@ While the version is 0.x, a minor release may still include a breaking change. I
 
 ## Unreleased
 
-Updating runs one database migration; setup applies it.
+Updating runs two database migrations and creates a queue for delivery reports; setup does both. It asks you to sign in to Cloudflare again first, because the queue needs a permission cfmail didn't use before.
 
+- Sent shows whether each message was delivered, is delayed or didn't arrive, and the open message says which recipient and why. A message that didn't arrive is marked unread. The REST API and MCP server report it too. Messages sent before this update have no status.
 - Undo send: a message you send from the web waits a few seconds, and Undo takes you back to the draft with its files. Mail sent through the REST API or MCP server still goes out right away.
 - A message that couldn't be sent goes back to Drafts with the reason, and every page says so until you deal with it.
 

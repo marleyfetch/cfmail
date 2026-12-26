@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { findFiles, listIdentities, type Message } from "./db";
+import { angled, findFiles, listIdentities, type Message } from "./db";
 
 const MAX_FILES = 32;
 // Cloudflare takes 25 MiB per message after base64, which adds a third.
@@ -149,7 +149,7 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
   )
     .bind(
       id,
-      messageId.startsWith("<") ? messageId : `<${messageId}>`,
+      angled(messageId),
       parent?.message_id ?? null,
       references,
       parent?.thread_id ?? id,
@@ -168,6 +168,10 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
     );
   await env.DB.batch([
     insert,
+    env.DB.prepare("INSERT OR IGNORE INTO deliveries (message_id, recipient) SELECT ?, lower(value) FROM json_each(?)").bind(
+      id,
+      JSON.stringify([...mail.to, ...(mail.cc ?? []), ...(mail.bcc ?? [])]),
+    ),
     ...attachments.map((a, n) =>
       env.DB.prepare(
         "INSERT INTO attachments (id, message_id, filename, content_type, size, r2_key) VALUES (?, ?, ?, ?, ?, ?)",

@@ -37,6 +37,7 @@ import {
   saveIdentity,
   type Message,
   listAttachments,
+  listDeliveries,
   listMessages,
   listThread,
   openMessage,
@@ -47,6 +48,7 @@ import {
 } from "./db";
 import { fetchImage, inlineImages, proxyImages } from "./images";
 import { storeInbound } from "./inbound";
+import { storeDeliveries } from "./deliveries";
 import { mailOf, Outbox } from "./outbox";
 import { checkFiles, checkFrom, defaultFrom, MAX_FILE_BYTES, replyAllCc, replyDefaults, SendError, TOO_BIG } from "./send";
 import {
@@ -163,9 +165,10 @@ app.get("/", async (c) => {
 app.get("/m/:id", async (c) => {
   const m = await openMessage(c.env, c.req.param("id"));
   if (!m) return c.notFound();
-  const [view, attachments, thread, trusted] = await Promise.all([
+  const [view, attachments, deliveries, thread, trusted] = await Promise.all([
     listView(c, m.folder),
     listAttachments(c.env, m.id),
+    listDeliveries(c.env, m.id),
     listThread(c.env, m),
     showsImages(c.env, m),
   ]);
@@ -176,6 +179,7 @@ app.get("/m/:id", async (c) => {
   const open = {
     m,
     attachments,
+    deliveries,
     thread,
     images,
     origin,
@@ -480,5 +484,8 @@ export default {
   async email(message, env) {
     // message.raw is a single-use stream: buffer it once.
     await storeInbound(env, new Uint8Array(await new Response(message.raw).arrayBuffer()));
+  },
+  async queue(batch, env) {
+    await storeDeliveries(env, batch);
   },
 } satisfies ExportedHandler<Env>;

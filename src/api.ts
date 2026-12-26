@@ -8,6 +8,7 @@ import {
   getAttachment,
   getMessage,
   listAttachments,
+  listDeliveries,
   listMessages,
   updateMessage,
 } from "./db";
@@ -66,7 +67,7 @@ api.get("/messages", async (c) => {
 api.get("/messages/:id", async (c) => {
   const id = c.req.param("id");
   const m = await getMessage(c.env, id);
-  return m ? c.json({ ...m, attachments: await listAttachments(c.env, id) }) : c.json({ error: "Not found" }, 404);
+  return m ? c.json({ ...m, attachments: await listAttachments(c.env, id), deliveries: await listDeliveries(c.env, id) }) : c.json({ error: "Not found" }, 404);
 });
 api.patch("/messages/:id", async (c) => {
   const m = await updateMessage(c.env, c.req.param("id"), PatchBody.parse(await c.req.json()));

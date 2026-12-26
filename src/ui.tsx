@@ -2,7 +2,7 @@ import type { Child } from "hono/jsx";
 import { version } from "../package.json";
 import { appJsVersion } from "./app-js";
 import { MAX_FILE_BYTES, TOO_BIG } from "./send";
-import { type Attachment, type Contact, type Draft, type Folder, type Identity, type Message, type MessageSummary } from "./db";
+import { type Attachment, type Contact, type Delivery, type Draft, type Folder, type Identity, type ListedMessage, type Message, type MessageSummary } from "./db";
 
 const css = `
 :root{color-scheme:light dark;
@@ -408,7 +408,7 @@ const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "s
           <li>
             <a href={`/?folder=${f}`} aria-current={f === current ? "page" : undefined}>
               <span>{label(f)}</span>
-              {f !== "sent" && f !== "starred" && !!counts[f] && (
+              {f !== "starred" && !!counts[f] && (
                 <span class="count">
                   {counts[f]}
                   <span class="sr">{f === "drafts" ? " drafts" : " unread"}</span>
@@ -469,6 +469,7 @@ const hasRemote = (html: string) => /(src|background)\s*=\s*["']?https?:|url\(\s
 type Open = {
   m: Message;
   attachments: Omit<Attachment, "r2_key">[];
+  deliveries: Delivery[];
   thread: MessageSummary[];
   images: boolean;
   origin: string;
@@ -523,8 +524,34 @@ const SenderWarnings = ({ m }: { m: Message }) => {
   );
 };
 
-const Reader = ({ m, attachments, thread, images, origin, offerAlways, replyAll }: Open) => {
+const DELIVERIES: { status: Delivery["status"][]; class: string; text: (who: string) => string }[] = [
+  { status: ["bounced", "failed", "rejected"], class: "notice warning", text: (who) => `Not delivered to ${who}.` },
+  { status: ["deferred"], class: "notice", text: (who) => `Still trying to reach ${who}.` },
+  { status: ["complained"], class: "notice", text: (who) => `Delivered to ${who}, who reported it as spam.` },
+];
+
+const DeliveryProblems = ({ deliveries }: { deliveries: Delivery[] }) => (
+  <>
+    {deliveries.map((d) => {
+      const problem = DELIVERIES.find((p) => p.status.includes(d.status));
+      return (
+        problem && (
+          <p class={problem.class} role="note">
+            {problem.text(d.recipient)}
+            {d.detail && <small>{d.detail}</small>}
+          </p>
+        )
+      );
+    })}
+  </>
+);
+
+const Reader = ({ m, attachments, deliveries, thread, images, origin, offerAlways, replyAll }: Open) => {
   const subject = m.subject || "(no subject)";
+  const recipients = (status: Delivery["status"]) =>
+    deliveries.filter((d) => d.status === status).map((d) => d.recipient).join(", ");
+  const delivered = recipients("delivered");
+  const waiting = recipients("sent");
   const moves = (["inbox", "archive", "trash"] as const).filter(
     (f) => f !== m.folder && !(f === "inbox" && (m.folder === "sent" || m.folder === "spam")),
   );
@@ -565,8 +592,11 @@ const Reader = ({ m, attachments, thread, images, origin, offerAlways, replyAll 
           to {namesOf(m.to_json)}
           {m.cc_json !== "[]" && <>, cc {namesOf(m.cc_json)}</>}
         </small>
+        {delivered && <small style="grid-column:2/4">Delivered to {delivered}.</small>}
+        {waiting && <small style="grid-column:2/4">No delivery report yet for {waiting}.</small>}
       </div>
       <SenderWarnings m={m} />
+      <DeliveryProblems deliveries={deliveries} />
       <div class="tools">
         <div class="respond">
           <a href={`/compose?reply=${m.id}`} role="button" data-key="r">
@@ -684,7 +714,7 @@ type MailProps = {
   counts: Counts;
   flash?: Flash;
   drafts?: Draft[];
-  messages: (MessageSummary & { count?: number })[];
+  messages: ListedMessage[];
   cursor: string | null;
   open?: Open;
 };
@@ -757,6 +787,8 @@ export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, o
                     </label>
                     <a href={`/m/${m.id}`} aria-current={open?.m.id === m.id ? "true" : undefined}>
                       <span class="who">
+                        {m.delivery === "failed" && <span class="failed">Not delivered · </span>}
+                        {m.delivery === "delayed" && "Delayed · "}
                         {who.name}
                         {(m.count ?? 1) > 1 && <span class="count">{m.count}</span>}
                       </span>
@@ -764,6 +796,11 @@ export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, o
                         {!!m.is_starred && (
                           <span class="starred" role="img" aria-label="Starred">
                             ★
+                          </span>
+                        )}
+                        {m.delivery === "delivered" && (
+                          <span role="img" aria-label="Delivered" title="Delivered">
+                            ✓
                           </span>
                         )}
                         {!!m.has_attachments && <Clip />}

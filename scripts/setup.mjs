@@ -12,12 +12,16 @@ const { version } = JSON.parse(readFileSync(new URL("../package.json", import.me
 
 const SCOPES =
   "account:read user:read workers:write workers_scripts:write workers_routes:write workers_tail:read " +
-  "d1:write zone:read dns_records:edit email_routing:write email_sending:write offline_access";
+  "d1:write zone:read dns_records:edit email_routing:write email_sending:write queues:write offline_access";
+
+// API tokens carry permissions instead of scopes, so there is nothing to compare.
+export const needsLogin = (me) =>
+  !me.authenticated || (me.scopes?.length > 0 && SCOPES.split(" ").some((s) => !me.scopes.includes(s)));
 
 export const foreignMx = (records) =>
   records.map((r) => r.exchange.toLowerCase()).filter((x) => !x.endsWith(".mx.cloudflare.net"));
 
-export const changes = ({ domain, routingOn, sendingOn, firstDeploy, version }) => [
+export const changes = ({ domain, routingOn, sendingOn, reportsOn, firstDeploy, version }) => [
   ...(routingOn ? [] : [`Turn on Email Routing for ${domain} (adds MX, SPF and DKIM records)`]),
   ...(sendingOn ? [] : [`Turn on Email Sending for ${domain} (adds cf-bounce.${domain} records, and DMARC if you have none)`]),
   ...(firstDeploy
@@ -27,7 +31,16 @@ export const changes = ({ domain, routingOn, sendingOn, firstDeploy, version }) 
         "Create the database tables",
       ]
     : ["Apply any new database migrations", `Deploy cfmail ${version} to https://mail.${domain}`]),
+  ...(reportsOn ? [] : [`Create a cfmail queue and have Email Sending report deliveries for ${domain} to it`]),
 ];
+
+export const subscription = ({ domain, zoneId, queueId }) => ({
+  name: "cfmail",
+  enabled: true,
+  source: { type: "email.sending", zone_id: zoneId, domain },
+  destination: { type: "queues.queue", queue_id: queueId },
+  events: ["delivered", "deferred", "bounced", "failed", "rejected", "complained"].map((e) => `message.${e}`),
+});
 
 export const secretsFile = (password, sessionSecret) =>
   JSON.stringify({ ADMIN_PASSWORD: password, SESSION_SECRET: sessionSecret });
@@ -38,6 +51,8 @@ const cfLive = (...args) => {
   console.log(`  $ cf ${args.join(" ")}`);
   execFileSync("npx", ["cf", ...args], { stdio: "inherit" });
 };
+// ponytail: reads the first 100 queues; page through them if an account ever has more.
+const findQueue = () => cfJson("queues", "list").find((q) => q.queue_name === "cfmail")?.queue_id;
 const step = (msg) => console.log(`\n→ ${msg}`);
 const stop = (msg) => {
   console.error(`\n✗ ${msg}`);
@@ -61,9 +76,9 @@ async function main() {
   let me;
   try {
     me = cfJson("auth", "whoami");
-    if (!me.authenticated) throw new Error();
+    if (needsLogin(me)) throw new Error();
   } catch {
-    cfLive("auth", "login", "--no-device", "--scopes", SCOPES);
+    cfLive("auth", "login", "--force", "--no-device", "--scopes", SCOPES);
     me = cfJson("auth", "whoami");
   }
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -93,15 +108,17 @@ async function main() {
         "cfmail would take over all mail for the domain. Remove those MX records first, or use a domain with no other mail provider.",
     );
 
-  step("Checking Email Routing and Email Sending");
+  step("Checking Email Routing, Email Sending and delivery reports");
   const routingOn = cfJson("email-routing", "settings", "get", "--zone", settings.domain).enabled;
   const sendingOn = cfJson("email-sending", "subdomains", "list", "--zone", settings.domain).some(
     (s) => s.name === settings.domain && s.enabled,
   );
+  let queueId = findQueue();
+  const reportsOn = !!queueId && cfJson("queues", "subscriptions", "list", "--queue-id", queueId).length > 0;
   const firstDeploy = !settings.databaseId;
 
   console.log(`\nSetup will make these changes in the Cloudflare account "${account.name}":`);
-  for (const change of changes({ domain: settings.domain, routingOn, sendingOn, firstDeploy, version })) console.log(`  • ${change}`);
+  for (const change of changes({ domain: settings.domain, routingOn, sendingOn, reportsOn, firstDeploy, version })) console.log(`  • ${change}`);
   console.log("Nothing else in the account is changed.");
   if ((await ask("\nContinue? [y/N] ")).toLowerCase() !== "y") stop("Nothing was changed.");
 
@@ -114,6 +131,12 @@ async function main() {
     cfLive("email-sending", "subdomains", "create", "--zone", settings.domain, "--name", settings.domain);
   }
   save();
+  if (!queueId) {
+    step("Creating the queue for delivery reports");
+    cfLive("queues", "create", "--queue-name", "cfmail");
+    queueId = findQueue();
+    if (!queueId) stop("Created the cfmail queue, but it was not found. Run setup again.");
+  }
 
   if (!firstDeploy) {
     step("Applying database migrations");
@@ -137,6 +160,14 @@ async function main() {
     save();
     step("Creating the database tables");
     cfLive("d1", "migrations", "apply", settings.databaseId);
+  }
+
+  if (!reportsOn) {
+    step("Turning on delivery reports");
+    const zoneId = cfJson("zones", "list", "--name", settings.domain).find((z) => z.name === settings.domain)?.id;
+    if (!zoneId) stop(`No zone named ${settings.domain} was found in this account. cfmail is deployed, but without delivery reports.`);
+    const body = JSON.stringify(subscription({ domain: settings.domain, zoneId, queueId }));
+    cfLive("queues", "subscriptions", "create", "--body", body);
   }
 
   console.log(`

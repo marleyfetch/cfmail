@@ -12,7 +12,7 @@ export default defineConfig({
     entrypoint,
     observability: { enabled: true },
     domains: [`mail.${domain}`],
-    triggers: [triggers.email({ addresses: [`*@${domain}`] })],
+    triggers: [triggers.email({ addresses: [`*@${domain}`] }), triggers.queue({ name: "cfmail" })],
     exports: { Outbox: exports.durableObject({ storage: "sqlite" }) },
     env: {
       DOMAIN: bindings.text(domain),
