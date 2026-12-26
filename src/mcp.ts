@@ -30,7 +30,7 @@ function server(env: Env, readOnly: boolean) {
   s.registerTool(
     "get_message",
     {
-      description: "Read one message: headers, text and HTML body, and attachment names.",
+      description: "Read one message: headers, text and HTML body, and attachment names and ids.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
@@ -45,7 +45,7 @@ function server(env: Env, readOnly: boolean) {
   s.registerTool(
     "send_email",
     {
-      description: `Send a new email. from must be an address @${env.DOMAIN}. A copy is kept in Sent.`,
+      description: `Send a new email. from must be an address @${env.DOMAIN}. A copy is kept in Sent. To attach a file from a stored message, pass its attachment id.`,
       inputSchema: SendBody.shape,
     },
     async (mail) => result({ id: await sendMail(env, mail) }),

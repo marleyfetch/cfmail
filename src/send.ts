@@ -1,5 +1,10 @@
 import { z } from "zod";
-import type { Message } from "./db";
+import { findFiles, type Message } from "./db";
+
+const MAX_FILES = 32;
+// Cloudflare takes 25 MiB per message after base64, which adds a third.
+export const MAX_FILE_BYTES = 18 * 1024 * 1024;
+export const TOO_BIG = "Attachments can add up to 18 MB at most.";
 
 const addressList = z.array(z.email()).max(50);
 export const SendBody = z.object({
@@ -10,6 +15,18 @@ export const SendBody = z.object({
   subject: z.string().max(998).regex(/^[^\r\n]*$/, "Subject must be one line"),
   text: z.string(),
   html: z.string().optional(),
+  attachments: z
+    .array(
+      z.union([
+        z.object({ id: z.string().describe("id of an attachment on a stored message") }),
+        z.object({
+          filename: z.string().min(1).max(255),
+          type: z.string().optional().describe("MIME type"),
+          content: z.string().describe("the file, base64-encoded"),
+        }),
+      ]),
+    )
+    .optional(),
 });
 export type Outgoing = z.infer<typeof SendBody>;
 
@@ -20,6 +37,43 @@ export class SendError extends Error {
   ) {
     super(message);
   }
+}
+
+export function checkFiles(files: { size: number }[]) {
+  if (files.length > MAX_FILES) throw new SendError(`Attach ${MAX_FILES} files at most.`, 400);
+  if (files.reduce((sum, f) => sum + f.size, 0) > MAX_FILE_BYTES) throw new SendError(TOO_BIG, 400);
+}
+
+const decode = (filename: string, content: string) => {
+  try {
+    return Uint8Array.fromBase64(content);
+  } catch {
+    throw new SendError(`${filename} isn't valid base64.`, 400);
+  }
+};
+
+async function loadFiles(env: Env, wanted: NonNullable<Outgoing["attachments"]>) {
+  const stored = await findFiles(env, wanted.flatMap((a) => ("id" in a ? a.id : [])));
+  const files = wanted.map((a) => {
+    if ("content" in a) {
+      const content = decode(a.filename, a.content);
+      return { filename: a.filename, type: a.type ?? "", size: content.byteLength, read: async () => content };
+    }
+    const f = stored.find((s) => s.id === a.id);
+    if (!f) throw new SendError(`No attachment with the id ${a.id}.`, 400);
+    const read = async () => new Uint8Array(await (await env.BUCKET.get(f.r2_key))!.arrayBuffer());
+    return { filename: f.filename ?? "attachment", type: f.content_type, size: f.size, read };
+  });
+  checkFiles(files);
+  return Promise.all(
+    files.map(async (f) => ({
+      disposition: "attachment" as const,
+      // Both end up in MIME headers, where a line break would start a new one.
+      filename: f.filename.replace(/\p{Cc}+/gu, " "),
+      type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : "application/octet-stream",
+      content: await f.read(),
+    })),
+  );
 }
 
 const addresses = (json: string) => (JSON.parse(json) as { address: string }[]).map((r) => r.address);
@@ -49,6 +103,7 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
   if (!mail.from.toLowerCase().endsWith(`@${env.DOMAIN}`))
     throw new SendError(`From must be an address @${env.DOMAIN}`, 400);
 
+  const files = await loadFiles(env, mail.attachments ?? []);
   const references = parent?.message_id
     ? [parent.refs ?? parent.in_reply_to, parent.message_id].filter(Boolean).join(" ")
     : null;
@@ -62,6 +117,7 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
     text: mail.text,
     html: mail.html,
     headers,
+    attachments: files.length ? files : undefined,
   };
 
   let messageId: string;
@@ -73,13 +129,14 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
 
   const id = crypto.randomUUID();
   const rawKey = `sent/${id}.json`;
-  const record = JSON.stringify(request);
-  await env.BUCKET.put(rawKey, record);
+  const attachments = files.map(({ filename, type, content }, n) => ({ filename, type, size: content.byteLength, key: `att/${id}/${n}` }));
+  const record = JSON.stringify({ ...request, attachments: files.length ? attachments : undefined });
+  await Promise.all([env.BUCKET.put(rawKey, record), ...files.map((f, n) => env.BUCKET.put(attachments[n].key, f.content))]);
   const recipients = (list?: string[]) => JSON.stringify((list ?? []).map((address) => ({ address, name: "" })));
-  await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, thread_id, from_addr, to_json, cc_json,
-       subject, snippet, text, html, raw_key, size, is_read, created_at)
-     VALUES (?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+       subject, snippet, text, html, raw_key, size, has_attachments, is_read, created_at)
+     VALUES (?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
   )
     .bind(
       id,
@@ -95,9 +152,17 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
       mail.text,
       mail.html ?? null,
       rawKey,
-      record.length,
+      attachments.reduce((sum, a) => sum + a.size, record.length),
+      files.length ? 1 : 0,
       Date.now(),
-    )
-    .run();
+    );
+  await env.DB.batch([
+    insert,
+    ...attachments.map((a, n) =>
+      env.DB.prepare(
+        "INSERT INTO attachments (id, message_id, filename, content_type, size, r2_key) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(`${id}-${n}`, id, a.filename, a.type, a.size, a.key),
+    ),
+  ]);
   return id;
 }

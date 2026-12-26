@@ -8,6 +8,14 @@ cfmail follows [Semantic Versioning](https://semver.org). Each release is a git 
 
 While the version is 0.x, a minor release may still include a breaking change. Its entry here will say so.
 
+## Unreleased
+
+Updating runs one database migration; setup applies it.
+
+- Attach files when you write: up to 32, 18 MB in total. They're saved with the draft, and Sent keeps a copy.
+- Forwarding includes the original's attachments. Untick any you want to leave out.
+- The REST API and MCP server take `attachments` when sending and replying, as new files or by the id of one on a stored message.
+
 ## 0.2.2
 
 - A new look, with cfmail's own stylesheet in place of Pico. Pages are lighter, and the folder list, reader, compose and Settings are easier to scan, in light and dark mode.

@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { bodyLimit } from "hono/body-limit";
 import { csrf } from "hono/csrf";
 import { secureHeaders } from "hono/secure-headers";
 import { api } from "./api";
@@ -15,6 +16,7 @@ import {
   deleteDraft,
   blockSenders,
   conversationsOf,
+  findFiles,
   showsImages,
   trustImages,
   forgetUnsubscribe,
@@ -23,6 +25,7 @@ import {
   unblock,
   getDraft,
   getMessage,
+  listDraftFiles,
   listDrafts,
   saveDraft,
   type Message,
@@ -37,8 +40,9 @@ import {
 } from "./db";
 import { fetchImage, inlineImages, proxyImages } from "./images";
 import { storeInbound } from "./inbound";
-import { replyAllCc, replyDefaults, SendBody, SendError, sendMail } from "./send";
+import { checkFiles, MAX_FILE_BYTES, replyAllCc, replyDefaults, SendBody, SendError, sendMail, TOO_BIG } from "./send";
 import {
+  ComposeFiles,
   ComposePage,
   type ComposeValues,
   type Flash,
@@ -289,7 +293,11 @@ const forwardBody = (m: Message) =>
   `\n\n---------- Forwarded message ----------\nFrom: ${m.from_name ? `${m.from_name} <${m.from_addr}>` : m.from_addr}\n` +
   `Date: ${fullDate(m.created_at)}\nSubject: ${m.subject}\nTo: ${namesOf(m.to_json)}\n\n${m.text ?? m.snippet}`;
 
-const composeValues = (f: Record<string, unknown>): ComposeValues => {
+const fileIds = (f: Record<string, unknown>) => z.array(z.string()).parse([f.file ?? []].flat());
+// An empty file picker still posts one nameless file.
+const uploadsIn = (f: Record<string, unknown>) =>
+  [f.files ?? []].flat().filter((x): x is File => x instanceof File && x.name !== "");
+const composeValues = async (env: Env, f: Record<string, unknown>) => {
   const str = (k: string, max = 10_000) => z.string().max(max).catch("").parse(f[k] ?? "");
   return {
     draft: z.uuid().optional().catch(undefined).parse(f.draft || undefined),
@@ -300,7 +308,7 @@ const composeValues = (f: Record<string, unknown>): ComposeValues => {
     subject: str("subject", 998),
     text: z.string().max(500_000).parse(f.text ?? ""),
     reply: str("reply", 64) || undefined,
-    forwardsFiles: f.forwards === "1",
+    files: await findFiles(env, fileIds(f)),
   };
 };
 
@@ -316,7 +324,7 @@ app.get("/compose", async (c) => {
       subject: saved.subject,
       text: saved.text,
       reply: saved.reply_to ?? undefined,
-      forwardsFiles: !!saved.forwards_files,
+      files: await listDraftFiles(c.env, saved.id),
     };
     const [counts, f] = await Promise.all([unreadCounts(c.env), takeFlash(c)]);
     return c.html(<ComposePage domain={c.env.DOMAIN} counts={counts} values={values} flash={f} />);
@@ -324,31 +332,43 @@ app.get("/compose", async (c) => {
   const [reply, forward] = await Promise.all(
     [c.req.query("reply"), c.req.query("forward")].map((id) => (id ? getMessage(c.env, id) : null)),
   );
-  let values: ComposeValues = { from: `hello@${c.env.DOMAIN}`, to: "", cc: "", bcc: "", subject: "", text: "" };
+  let values: ComposeValues = { from: `hello@${c.env.DOMAIN}`, to: "", cc: "", bcc: "", subject: "", text: "", files: [] };
   if (reply) {
     const d = replyDefaults(c.env, reply);
     const cc = c.req.query("all") ? replyAllCc(c.env, reply) : [];
     values = { ...values, from: d.from, to: d.to.join(", "), cc: cc.join(", "), subject: d.subject, text: quoteReply(reply), reply: reply.id };
   } else if (forward) {
     const subject = /^fwd?:/i.test(forward.subject) ? forward.subject : `Fwd: ${forward.subject}`;
-    values = { ...values, from: replyDefaults(c.env, forward).from, subject, text: forwardBody(forward), forwardsFiles: !!forward.has_attachments };
+    values = { ...values, from: replyDefaults(c.env, forward).from, subject, text: forwardBody(forward), files: await listAttachments(c.env, forward.id) };
   }
   const [counts, f] = await Promise.all([unreadCounts(c.env), takeFlash(c)]);
   return c.html(<ComposePage domain={c.env.DOMAIN} counts={counts} values={values} flash={f} />);
 });
-app.post("/compose", async (c) => {
-  const f = await c.req.parseBody();
-  const values = composeValues(f);
-  if (f.intent === "save") {
-    const id = await saveDraft(c.env, values);
-    await flash(c, { text: "Draft saved." });
-    return c.redirect(`/compose?draft=${id}`, 303);
-  }
+const uploadLimit = bodyLimit({ maxSize: MAX_FILE_BYTES + 2 * 1024 * 1024, onError: (c) => c.text(TOO_BIG, 413) });
+const storeDraft = (env: Env, values: Awaited<ReturnType<typeof composeValues>>, uploads: File[]) => {
+  checkFiles([...values.files, ...uploads]);
+  return saveDraft(env, values, uploads);
+};
+app.post("/compose", uploadLimit, async (c) => {
+  const f = await c.req.parseBody({ all: true });
+  const values = await composeValues(c.env, f);
+  const uploads = uploadsIn(f);
+  const save = f.intent === "save";
   const list = (s: string) => s.split(",").map((a) => a.trim()).filter(Boolean);
   let sentId: string;
   try {
+    if (values.files.length < fileIds(f).length)
+      throw new SendError("A file you attached has been deleted. Attach it again, or send without it.", 400);
+    if (save || uploads.length) {
+      const draft = await storeDraft(c.env, values, uploads);
+      if (save) {
+        await flash(c, { text: "Draft saved." });
+        return c.redirect(`/compose?draft=${draft.id}`, 303);
+      }
+      Object.assign(values, { draft: draft.id, files: draft.files });
+    }
     const parent = values.reply ? await getMessage(c.env, values.reply) : undefined;
-    const mail = SendBody.parse({ ...values, to: list(values.to), cc: list(values.cc), bcc: list(values.bcc), reply: undefined });
+    const mail = SendBody.parse({ ...values, to: list(values.to), cc: list(values.cc), bcc: list(values.bcc), attachments: values.files.map(({ id }) => ({ id })) });
     sentId = await sendMail(c.env, mail, parent ?? undefined);
   } catch (e) {
     const page = (error: string) => <ComposePage domain={c.env.DOMAIN} counts={{}} values={values} error={error} />;
@@ -360,9 +380,18 @@ app.post("/compose", async (c) => {
   await flash(c, { text: "Message sent.", view: `/m/${sentId}` });
   return c.redirect(values.reply ? `/m/${values.reply}` : "/", 303);
 });
-app.post("/drafts", async (c) => c.json({ id: await saveDraft(c.env, composeValues(await c.req.parseBody())) }));
+app.post("/drafts", uploadLimit, async (c) => {
+  const f = await c.req.parseBody({ all: true });
+  try {
+    const { id, files } = await storeDraft(c.env, await composeValues(c.env, f), uploadsIn(f));
+    return c.json({ id, files: String(<ComposeFiles files={files} />) });
+  } catch (e) {
+    if (e instanceof SendError) return c.text(e.message, e.status);
+    throw e;
+  }
+});
 app.post("/drafts/discard", async (c) => {
-  const values = composeValues(await c.req.parseBody());
+  const values = await composeValues(c.env, await c.req.parseBody({ all: true }));
   if (values.draft) await deleteDraft(c.env, values.draft);
   await flash(c, { text: "Draft discarded." });
   return c.redirect(values.reply ? `/m/${values.reply}` : "/", 303);

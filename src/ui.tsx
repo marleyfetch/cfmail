@@ -1,6 +1,7 @@
 import type { Child } from "hono/jsx";
 import { version } from "../package.json";
 import { appJsVersion } from "./app-js";
+import { MAX_FILE_BYTES, TOO_BIG } from "./send";
 import { type Attachment, type Draft, type Folder, type Message, type MessageSummary } from "./db";
 
 const css = `
@@ -152,6 +153,12 @@ iframe.html{display:block;width:100%;height:70vh;border:1px solid var(--rule);bo
 .files a{display:inline-block;padding:.45rem .8rem;border:1px solid var(--rule);border-radius:var(--r);font-size:.875rem;text-decoration:none}
 .files a:hover{background:var(--wash)}
 .files small{margin-left:.4rem;color:var(--pencil)}
+.files:empty,.files:empty+.hint,.alert:empty{display:none}
+.files label.file:has(>input){align-items:center;margin:0;padding:.45rem .8rem;border:1px solid var(--rule);border-radius:var(--r);font-size:.875rem;color:var(--ink);cursor:pointer}
+.files label.file:has(>input) input{margin:0}
+.files label.file:has(>input:not(:checked)) span{text-decoration:line-through;color:var(--pencil)}
+.hint{margin:.4rem 0 0;font-size:.85rem;color:var(--pencil)}
+.attach{margin-top:1rem}
 .idle{display:grid;place-items:center;height:100%;margin:0;color:var(--pencil)}
 .confirm{width:min(26rem,calc(100% - 2rem));margin:auto;padding:1.4rem 1.4rem 1.1rem;border:1px solid var(--rule);border-radius:14px;background:var(--paper);color:var(--ink);box-shadow:var(--lift)}
 .confirm::backdrop{background:rgb(10 14 28/.45)}
@@ -814,8 +821,24 @@ export type ComposeValues = {
   subject: string;
   text: string;
   reply?: string;
-  forwardsFiles?: boolean;
+  files: Pick<Attachment, "id" | "filename" | "size">[];
 };
+
+export const ComposeFiles = ({ files }: Pick<ComposeValues, "files">) => (
+  <>
+    {files.map((f) => (
+      <li>
+        <label class="file">
+          <input type="checkbox" name="file" value={f.id} checked />
+          <span>
+            {f.filename ?? "attachment"}
+            <small>{Math.ceil(f.size / 1024)} KB</small>
+          </span>
+        </label>
+      </li>
+    ))}
+  </>
+);
 
 export const ComposePage = ({
   domain,
@@ -841,10 +864,9 @@ export const ComposePage = ({
             {error}
           </p>
         )}
-        <form method="post" action="/compose" class="compose" id="compose">
+        <form method="post" action="/compose" enctype="multipart/form-data" class="compose" id="compose">
           {values.draft && <input type="hidden" name="draft" value={values.draft} />}
           {values.reply && <input type="hidden" name="reply" value={values.reply} />}
-          {values.forwardsFiles && <input type="hidden" name="forwards" value="1" />}
           <div class="envelope">
             <label for="from">From</label>
             <input
@@ -865,15 +887,21 @@ export const ComposePage = ({
             <label for="subject">Subject</label>
             <input id="subject" name="subject" value={values.subject} />
           </div>
-          {values.forwardsFiles && (
-            <p class="notice">The original's attachments aren't forwarded. Download them from the message if you need to send them.</p>
-          )}
           <label for="text" class="sr">
             Message
           </label>
           <textarea id="text" name="text" class="body" required autofocus={!!values.reply}>
             {values.text}
           </textarea>
+          <ul class="files" aria-label="Attached files">
+            <ComposeFiles files={values.files} />
+          </ul>
+          <p class="hint">Untick a file to leave it out.</p>
+          <label for="attach" class="attach">
+            Attach files
+          </label>
+          <input id="attach" name="files" type="file" multiple data-max={MAX_FILE_BYTES} data-too-big={TOO_BIG} />
+          <p class="alert upload" role="alert" />
           <div class="send">
             <button type="submit">Send</button>
             <button type="submit" name="intent" value="save" class="secondary outline" formnovalidate>

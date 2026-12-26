@@ -285,23 +285,70 @@ export type Draft = {
   subject: string;
   text: string;
   reply_to: string | null;
-  forwards_files: number;
   updated_at: number;
 };
-export type DraftInput = { draft?: string; from: string; to: string; cc: string; bcc: string; subject: string; text: string; reply?: string; forwardsFiles?: boolean };
+export type DraftFile = Attachment & { draft_id: string | null };
+export type DraftInput = { draft?: string; from: string; to: string; cc: string; bcc: string; subject: string; text: string; reply?: string; files: DraftFile[] };
 
-export const saveDraft = async (env: Env, d: DraftInput) =>
-  (await env.DB.prepare(
-    `INSERT INTO drafts (id, from_addr, to_list, cc_list, bcc_list, subject, text, reply_to, forwards_files, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-     ON CONFLICT (id) DO UPDATE SET from_addr = ?2, to_list = ?3, cc_list = ?4, bcc_list = ?5, subject = ?6, text = ?7,
-       reply_to = ?8, forwards_files = ?9, updated_at = ?10
-     RETURNING id`,
+const FILE = "id, filename, content_type, size, r2_key";
+
+export async function findFiles(env: Env, ids: string[]) {
+  if (!ids.length) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT ${FILE}, NULL AS draft_id FROM attachments WHERE id IN (SELECT value FROM json_each(?1))
+     UNION ALL SELECT ${FILE}, draft_id FROM draft_files WHERE id IN (SELECT value FROM json_each(?1))`,
   )
-    .bind(d.draft || crypto.randomUUID(), d.from, d.to, d.cc, d.bcc, d.subject, d.text, d.reply ?? null, d.forwardsFiles ? 1 : 0, Date.now())
-    .first<{ id: string }>())!.id;
+    .bind(idList(ids))
+    .all<DraftFile>();
+  return ids.flatMap((id) => results.find((f) => f.id === id) ?? []);
+}
+
+export const listDraftFiles = async (env: Env, draft: string) =>
+  (await env.DB.prepare(`SELECT ${FILE}, draft_id FROM draft_files WHERE draft_id = ? ORDER BY rowid`).bind(draft).all<DraftFile>()).results;
+
+export async function saveDraft(env: Env, d: DraftInput, uploads: File[] = []) {
+  const id = d.draft || crypto.randomUUID();
+  const kept = d.files.filter((f) => f.draft_id === id);
+  const store = async (filename: string | null, content_type: string, content: ArrayBuffer): Promise<DraftFile> => {
+    const file = crypto.randomUUID();
+    const r2_key = `draft/${id}/${file}`;
+    await env.BUCKET.put(r2_key, content);
+    return { id: file, draft_id: id, filename, content_type, size: content.byteLength, r2_key };
+  };
+  // Copied, not shared: the message a file is forwarded from can be deleted before the draft is sent.
+  const added = await Promise.all([
+    ...d.files
+      .filter((f) => f.draft_id !== id)
+      .map(async (f) => store(f.filename, f.content_type, await (await env.BUCKET.get(f.r2_key))!.arrayBuffer())),
+    ...uploads.map(async (f) => store(f.name, f.type, await f.arrayBuffer())),
+  ]);
+  const [, dropped] = await env.DB.batch<{ r2_key: string }>([
+    env.DB.prepare(
+      `INSERT INTO drafts (id, from_addr, to_list, cc_list, bcc_list, subject, text, reply_to, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+       ON CONFLICT (id) DO UPDATE SET from_addr = ?2, to_list = ?3, cc_list = ?4, bcc_list = ?5, subject = ?6, text = ?7,
+         reply_to = ?8, updated_at = ?9`,
+    ).bind(id, d.from, d.to, d.cc, d.bcc, d.subject, d.text, d.reply ?? null, Date.now()),
+    env.DB.prepare(
+      "DELETE FROM draft_files WHERE draft_id = ? AND id NOT IN (SELECT value FROM json_each(?)) RETURNING r2_key",
+    ).bind(id, idList(kept.map((f) => f.id))),
+    ...added.map((f) =>
+      env.DB.prepare(`INSERT INTO draft_files (${FILE}, draft_id) VALUES (?, ?, ?, ?, ?, ?)`).bind(
+        f.id, f.filename, f.content_type, f.size, f.r2_key, id,
+      ),
+    ),
+  ]);
+  if (dropped.results.length) await env.BUCKET.delete(dropped.results.map((f) => f.r2_key));
+  return { id, files: [...kept, ...added] };
+}
 
 export const getDraft = (env: Env, id: string) => env.DB.prepare("SELECT * FROM drafts WHERE id = ?").bind(id).first<Draft>();
 export const listDrafts = async (env: Env) =>
   (await env.DB.prepare("SELECT * FROM drafts ORDER BY updated_at DESC LIMIT 200").all<Draft>()).results;
-export const deleteDraft = (env: Env, id: string) => env.DB.prepare("DELETE FROM drafts WHERE id = ?").bind(id).run();
+export async function deleteDraft(env: Env, id: string) {
+  const [files] = await env.DB.batch<{ r2_key: string }>([
+    env.DB.prepare("DELETE FROM draft_files WHERE draft_id = ? RETURNING r2_key").bind(id),
+    env.DB.prepare("DELETE FROM drafts WHERE id = ?").bind(id),
+  ]);
+  if (files.results.length) await env.BUCKET.delete(files.results.map((f) => f.r2_key));
+}

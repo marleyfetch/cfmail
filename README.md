@@ -124,8 +124,10 @@ curl https://mail.example.com/api/send -H "Authorization: Bearer $KEY" -H "conte
 | `DELETE /api/messages/:id` | move to Trash, or delete for good if already there |
 | `GET /api/messages/:id/raw` | the original `.eml` |
 | `GET /api/attachments/:id` | download an attachment |
-| `POST /api/send` | `{ from, to, cc?, bcc?, subject, text, html? }` |
+| `POST /api/send` | `{ from, to, cc?, bcc?, subject, text, html?, attachments? }` |
 | `POST /api/messages/:id/reply` | `{ text }`; to, from and subject default to the original's |
+
+Each attachment is either a new file, `{ "filename": "a.pdf", "type": "application/pdf", "content": "<base64>" }`, or one already on a stored message, `{ "id": "<attachment id>" }`.
 
 Folders are `inbox`, `sent`, `archive` and `trash`. `from` must be an address at your domain.
 
@@ -164,7 +166,7 @@ Check that the `mail.<your-domain>` DNS record and the catch-all routing rule ar
 ## Limits
 
 - Incoming messages up to 25 MiB.
-- No attachments on outgoing mail yet.
+- Outgoing messages up to 32 attachments and 18 MB of files. Cloudflare allows 25 MiB per message, and encoding files for email adds a third.
 - In Cloudflare's Email Routing stats, mail cfmail sends shows as "dropped". That's expected.
 
 ## License

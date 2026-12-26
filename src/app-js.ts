@@ -6,16 +6,30 @@ t.textContent=t.hasAttribute("data-long")?full.format(d):d.toDateString()===new 
 for(const all of document.querySelectorAll("input.all")){all.hidden=false;
 all.onchange=()=>{for(const c of document.querySelectorAll("input[name=id]"))c.checked=all.checked}}
 const form=document.querySelector("form.compose");
-if(form){const status=form.querySelector(".saved"),state=()=>new URLSearchParams(new FormData(form)).toString();
-let last=state(),leaving=false,timer;
-const save=async()=>{const now=state();if(now===last)return;
-const r=await fetch("/drafts",{method:"POST",body:new URLSearchParams(new FormData(form))});if(!r.ok)return;
-const {id}=await r.json();let h=form.querySelector("input[name=draft]");
+if(form){const status=form.querySelector(".saved"),picker=form.querySelector("input[name=files]"),
+list=form.querySelector(".files"),problem=form.querySelector(".alert.upload");
+let dirty=false,busy=0,failed=false,sending=false,leaving=false,shown,timer,queue=Promise.resolve();
+const lock=(on)=>{for(const el of form.querySelectorAll("input[name=file],input[name=files]"))el.disabled=on};
+const store=async(files)=>{if(!dirty&&!files)return;
+const body=new FormData(form);body.delete("files");for(const f of files||[])body.append("files",f);
+const was=dirty;dirty=false;lock(true);if(files)status.textContent="Uploading…";
+try{const r=await fetch("/drafts",{method:"POST",body});
+if(!r.ok)throw r.headers.get("content-type")?.startsWith("text/plain")?await r.text():0;
+const d=await r.json();let h=form.querySelector("input[name=draft]");
 if(!h){h=document.createElement("input");h.type="hidden";h.name="draft";form.append(h)}
-h.value=id;last=state();status.textContent="Draft saved";history.replaceState(null,"","/compose?draft="+id)};
-form.addEventListener("input",()=>{status.textContent="";clearTimeout(timer);timer=setTimeout(save,1500)});
-form.addEventListener("submit",()=>{leaving=true;clearTimeout(timer)});
-addEventListener("beforeunload",(e)=>{if(!leaving&&state()!==last)e.preventDefault()})}
+h.value=d.id;if(d.files!==shown)list.innerHTML=shown=d.files;
+if(files)problem.textContent="";status.textContent="Draft saved";history.replaceState(null,"","/compose?draft="+d.id)}
+catch(e){dirty=was||dirty;status.textContent="";
+if(files){failed=true;problem.textContent=typeof e==="string"&&e?e:"The file wasn't attached. Check your connection and try again."}}
+finally{lock(false)}};
+const save=(files)=>{busy++;queue=queue.then(()=>store(files)).finally(()=>busy--)};
+picker.addEventListener("change",()=>{const files=[...picker.files];picker.value="";failed=false;if(!files.length)return;
+if(files.reduce((n,f)=>n+f.size,0)>picker.dataset.max){problem.textContent=picker.dataset.tooBig;return}save(files)});
+form.addEventListener("input",(e)=>{if(e.target===picker)return;dirty=true;status.textContent="";clearTimeout(timer);timer=setTimeout(save,1500)});
+form.addEventListener("submit",(e)=>{if(sending){e.preventDefault();return}clearTimeout(timer);
+if(!busy){leaving=true;return}e.preventDefault();sending=true;const by=e.submitter;
+queue.then(()=>{sending=false;if(!failed)form.requestSubmit(by)})});
+addEventListener("beforeunload",(e)=>{if(!leaving&&(dirty||busy))e.preventDefault()})}
 addEventListener("keydown",(e)=>{if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest("input,textarea,select,[contenteditable]"))return;
 const rows=[...document.querySelectorAll("#bulk li > a[href^='/m/']")],i=rows.indexOf(document.activeElement);
 let el;
