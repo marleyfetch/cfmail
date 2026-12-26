@@ -172,8 +172,12 @@ iframe.html{display:block;width:100%;height:70vh;border:1px solid var(--rule);bo
 .toast:hover,.toast:focus-within{animation-play-state:paused}
 .toast a,.toast button{padding:.3rem .55rem;border:0;background:none;font-size:inherit;font-weight:650;color:var(--toast-action);text-decoration:none}
 .toast button:hover{background:color-mix(in srgb,var(--paper) 12%,transparent);color:var(--toast-action)}
+button[aria-busy=true]{cursor:progress}
+button[data-busy][aria-busy=true]::before{content:"";width:.9em;height:.9em;border:2px solid;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.confirm:has([aria-busy=true]) [popovertarget]{visibility:hidden}
+@keyframes spin{to{rotate:1turn}}
 @keyframes toast{0%{opacity:0;translate:0 .5rem}3%,92%{opacity:1;translate:0}100%{opacity:0;visibility:hidden}}
-@media (prefers-reduced-motion:reduce){.toast{animation:none}}
+@media (prefers-reduced-motion:reduce){.toast,button[data-busy][aria-busy=true]::before{animation:none}}
 main.main{grid-area:main;overflow-y:auto;padding:1.25rem 1rem 2rem;background:var(--paper);border-top:1px solid var(--rule)}
 main.main>*{max-width:46rem}
 main.main h1{font-size:1.4rem}
@@ -578,7 +582,7 @@ const Reader = ({ m, attachments, thread, images, origin, offerAlways, replyAll 
                 title="Delete this message forever?"
                 action={
                   <form method="post" action={`/m/${m.id}/delete`}>
-                    <button type="submit" class="danger">
+                    <button type="submit" class="danger" data-busy="Deleting…">
                       Delete forever
                     </button>
                   </form>
@@ -685,7 +689,7 @@ export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, o
                 title="Delete everything in Trash forever?"
                 action={
                   <form method="post" action="/trash/empty">
-                    <button type="submit" class="danger">
+                    <button type="submit" class="danger" data-busy="Emptying…">
                       Empty Trash
                     </button>
                   </form>
@@ -769,7 +773,7 @@ export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, o
                     id="delete-selected"
                     title="Delete the selected messages forever?"
                     action={
-                      <button type="submit" name="action" value="delete" class="danger">
+                      <button type="submit" name="action" value="delete" class="danger" data-busy="Deleting…">
                         Delete forever
                       </button>
                     }
@@ -903,7 +907,7 @@ export const ComposePage = ({
           <input id="attach" name="files" type="file" multiple data-max={MAX_FILE_BYTES} data-too-big={TOO_BIG} />
           <p class="alert upload" role="alert" />
           <div class="send">
-            <button type="submit">Send</button>
+            <button type="submit" data-busy="Sending…">Send</button>
             <button type="submit" name="intent" value="save" class="secondary outline" formnovalidate>
               Save draft
             </button>

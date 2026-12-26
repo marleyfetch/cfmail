@@ -15,6 +15,8 @@ Updating runs one database migration; setup applies it.
 - Attach files when you write: up to 32, 18 MB in total. They're saved with the draft, and Sent keeps a copy.
 - Forwarding includes the original's attachments. Untick any you want to leave out.
 - The REST API and MCP server take `attachments` when sending and replying, as new files or by the id of one on a stored message.
+- Deleting for good no longer waits for the files to be removed from storage, and deleting many messages takes one step instead of one each.
+- Send, "Delete forever" and "Empty Trash" show that they're working, and a second click doesn't repeat them.
 
 ## 0.2.2
 

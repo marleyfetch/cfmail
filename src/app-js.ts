@@ -30,6 +30,11 @@ form.addEventListener("submit",(e)=>{if(sending){e.preventDefault();return}clear
 if(!busy){leaving=true;return}e.preventDefault();sending=true;const by=e.submitter;
 queue.then(()=>{sending=false;if(!failed)form.requestSubmit(by)})});
 addEventListener("beforeunload",(e)=>{if(!leaving&&(dirty||busy))e.preventDefault()})}
+const busy=(form,button,on)=>{for(const el of [form,button])on?el.setAttribute("aria-busy","true"):el.removeAttribute("aria-busy");
+if(button.dataset.busy){button.dataset.idle??=button.textContent;button.textContent=on?button.dataset.busy:button.dataset.idle}};
+addEventListener("submit",(e)=>{if(e.defaultPrevented||!e.submitter)return;
+if(e.target.ariaBusy==="true")e.preventDefault();else busy(e.target,e.submitter,true)});
+addEventListener("pageshow",(e)=>{if(e.persisted)for(const b of document.querySelectorAll("button[aria-busy=true]"))busy(b.form,b,false)});
 addEventListener("keydown",(e)=>{if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest("input,textarea,select,[contenteditable]"))return;
 const rows=[...document.querySelectorAll("#bulk li > a[href^='/m/']")],i=rows.indexOf(document.activeElement);
 let el;

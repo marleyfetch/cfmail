@@ -1,3 +1,5 @@
+import { waitUntil } from "cloudflare:workers";
+
 export const FOLDERS = ["inbox", "sent", "archive", "trash", "spam"] as const;
 export type Folder = (typeof FOLDERS)[number];
 
@@ -264,16 +266,23 @@ export const toggleStar = (env: Env, id: string) =>
     .bind(id)
     .first<{ is_starred: number }>();
 
-export async function emptyTrash(env: Env) {
+export async function purgeTrash(env: Env, ids?: string[]) {
+  const picked = ids ? idList(ids) : null;
+  const inTrash = "folder = 'trash' AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))";
   const [files, messages] = await env.DB.batch<{ key: string }>([
     env.DB.prepare(
-      "DELETE FROM attachments WHERE message_id IN (SELECT id FROM messages WHERE folder = 'trash') RETURNING r2_key AS key",
-    ),
-    env.DB.prepare("DELETE FROM messages WHERE folder = 'trash' RETURNING raw_key AS key"),
+      `DELETE FROM attachments WHERE message_id IN (SELECT id FROM messages WHERE ${inTrash}) RETURNING r2_key AS key`,
+    ).bind(picked),
+    env.DB.prepare(`DELETE FROM messages WHERE ${inTrash} RETURNING raw_key AS key`).bind(picked),
   ]);
   const keys = [...files.results, ...messages.results].map((r) => r.key);
-  for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
+  // The messages are already gone, so the page doesn't wait for their files.
+  waitUntil(removeFiles(env, keys));
   return messages.results.length;
+}
+
+async function removeFiles(env: Env, keys: string[]) {
+  for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
 }
 
 export type Draft = {

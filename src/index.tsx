@@ -9,8 +9,7 @@ import { mcp } from "./mcp";
 import { z } from "zod";
 import { createKey, deleteKey, endAllSessions, listKeys, passwordMatches, requireSession, startSession } from "./auth";
 import {
-  deleteMessage,
-  emptyTrash,
+  purgeTrash,
   FOLDERS,
   type Folder,
   deleteDraft,
@@ -244,7 +243,7 @@ app.post("/m/:id/delete", async (c) => {
   const m = await getMessage(c.env, c.req.param("id"));
   if (!m) return c.notFound();
   if (m.folder !== "trash") return c.text("Move the message to Trash before deleting it forever.", 409);
-  for (const r of await conversationsOf(c.env, [m.id])) await deleteMessage(c.env, r.id);
+  await purgeTrash(c.env, (await conversationsOf(c.env, [m.id])).map((r) => r.id));
   await flash(c, { text: "Deleted forever." });
   return c.redirect("/?folder=trash", 303);
 });
@@ -263,9 +262,8 @@ app.post("/bulk", async (c) => {
     await updateMany(c.env, before.map((r) => r.id), { folder: action });
     await flash(c, { text: `${n} ${moved(action)}.`, undo: byFolder(before) });
   } else if (action === "delete") {
-    const inTrash = (await conversationsOf(c.env, ids)).filter((r) => r.folder === "trash");
-    for (const r of inTrash) await deleteMessage(c.env, r.id);
-    await flash(c, { text: `${plural(inTrash.length)} deleted forever.` });
+    const deleted = await purgeTrash(c.env, (await conversationsOf(c.env, ids)).map((r) => r.id));
+    await flash(c, { text: `${plural(deleted)} deleted forever.` });
   } else {
     const change = action === "read" || action === "unread" ? { is_read: action === "read" } : { is_starred: action === "star" };
     await updateMany(c.env, action === "read" ? (await conversationsOf(c.env, ids)).map((r) => r.id) : ids, change);
@@ -284,7 +282,7 @@ app.post("/restore", async (c) => {
   return c.redirect(backTo(body.back, `/?folder=${pairs[0]?.[1] ?? "inbox"}`), 303);
 });
 app.post("/trash/empty", async (c) => {
-  const n = await emptyTrash(c.env);
+  const n = await purgeTrash(c.env);
   await flash(c, { text: `Trash emptied: ${plural(n)} deleted forever.` });
   return c.redirect("/?folder=trash", 303);
 });
