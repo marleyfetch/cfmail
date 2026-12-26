@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { storeInbound } from "../src/inbound";
-import { bytes, call, createKey, sessionCookie } from "./helpers";
+import { bytes, call, createKey, deliver, sessionCookie } from "./helpers";
 
 const ours = (local: string) => `${local}@${env.DOMAIN}`;
 const post = async (path: string, fields: Record<string, string>) =>
@@ -33,9 +33,10 @@ afterEach(() => vi.restoreAllMocks());
 it("sends with the address's display name, whatever its case", async () => {
   await save(ours("Hello"), { name: "Tigran K" });
   const send = mockSend();
-  await post("/compose", mail(ours("hello")));
-  await post("/compose", mail(ours("HELLO")));
-  await post("/compose", mail(ours("other")));
+  for (const from of ["hello", "HELLO", "other"]) {
+    await post("/compose", mail(ours(from)));
+    await deliver();
+  }
 
   expect(fromOf(send, 0)).toEqual({ email: ours("hello"), name: "Tigran K" });
   expect(fromOf(send, 1)).toEqual({ email: ours("HELLO"), name: "Tigran K" });

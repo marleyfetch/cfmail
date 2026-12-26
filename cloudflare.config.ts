@@ -1,4 +1,5 @@
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
+import * as entrypoint from "./src/index" with { type: "cf-worker" };
 import settings from "./cfmail.json" with { type: "json" };
 
 const { domain, databaseId } = settings;
@@ -8,10 +9,11 @@ export default defineConfig({
     name: "cfmail",
     compatibilityDate: "2026-12-15",
     compatibilityFlags: ["nodejs_compat"],
-    entrypoint: "src/index.tsx",
+    entrypoint,
     observability: { enabled: true },
     domains: [`mail.${domain}`],
     triggers: [triggers.email({ addresses: [`*@${domain}`] })],
+    exports: { Outbox: exports.durableObject({ storage: "sqlite" }) },
     env: {
       DOMAIN: bindings.text(domain),
       EMAIL: bindings.sendEmail(),

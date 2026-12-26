@@ -169,6 +169,8 @@ iframe.html{display:block;width:100%;height:70vh;border:1px solid var(--rule);bo
 .keys dt{display:flex;gap:.25rem;margin:0}
 .keys dd{margin:0}
 .toast{position:fixed;z-index:10;left:50%;bottom:1rem;transform:translateX(-50%);display:flex;align-items:center;gap:.75rem;width:max-content;max-width:calc(100% - 2rem);padding:.55rem .5rem .55rem 1rem;border-radius:10px;background:var(--ink);color:var(--paper);box-shadow:var(--lift);font-size:.92rem;animation:toast 10s forwards}
+.toast.stay{padding-right:1rem;animation:none}
+.failed{color:var(--danger)}
 .toast:hover,.toast:focus-within{animation-play-state:paused}
 .toast a,.toast button{padding:.3rem .55rem;border:0;background:none;font-size:inherit;font-weight:650;color:var(--toast-action);text-decoration:none}
 .toast button:hover{background:color-mix(in srgb,var(--paper) 12%,transparent);color:var(--toast-action)}
@@ -270,16 +272,21 @@ const Avatar = ({ name, address }: { name: string; address: string }) => {
   );
 };
 
-type Counts = Partial<Record<Folder | "drafts", number>>;
+type Counts = Partial<Record<Folder | "drafts" | "failed", number>>;
 export type View = Folder | "starred" | "drafts";
-export type Flash = { text: string; undo?: Partial<Record<Folder, string[]>>; unblock?: string[]; view?: string };
+export type Flash = { text: string; undo?: Partial<Record<Folder, string[]>>; unblock?: string[]; unsend?: string };
 const VIEWS: View[] = ["inbox", "starred", "drafts", "sent", "archive", "spam", "trash"];
 
 const Toast = ({ flash }: { flash?: Flash }) =>
   flash ? (
     <div class="toast" role="status">
       <span>{flash.text}</span>
-      {flash.view && <a href={flash.view}>View message</a>}
+      {flash.unsend && (
+        <form method="post" action="/compose/undo">
+          <input type="hidden" name="draft" value={flash.unsend} />
+          <button type="submit">Undo</button>
+        </form>
+      )}
       {flash.undo && (
         <form method="post" action="/restore">
           {Object.entries(flash.undo).flatMap(([folder, ids]) =>
@@ -384,6 +391,12 @@ const Chrome = ({ q, current, counts, flash }: { q?: string; current?: View | "s
         </button>
       </form>
     </header>
+    {!flash && !!counts.failed && current !== "drafts" && (
+      <div class="toast stay" role="status">
+        <span>Problem sending {counts.failed === 1 ? "a message" : `${counts.failed} messages`}.</span>
+        <a href="/?folder=drafts">Open Drafts</a>
+      </div>
+    )}
     <Shortcuts />
     <nav class="nav" aria-label="Mailboxes">
       <a href="/compose" role="button" class="compose" data-key="c">
@@ -712,7 +725,11 @@ export const MailPage = ({ folder, q, counts, flash, drafts, messages, cursor, o
               {drafts.map((d) => (
                 <li>
                   <a href={`/compose?draft=${d.id}`}>
-                    <span class="who">{d.to_list ? `To ${d.to_list}` : "No recipients yet"}</span>
+                    <span class="who">
+                      {d.status === "failed" && <span class="failed">Problem sending · </span>}
+                      {(d.status === "held" || d.status === "sending") && "Sending… · "}
+                      {d.to_list ? `To ${d.to_list}` : "No recipients yet"}
+                    </span>
                     <span class="meta">
                       <Time ms={d.updated_at} />
                     </span>
@@ -875,7 +892,7 @@ export const ComposePage = ({
   const title = values.reply ? "Reply" : values.subject.startsWith("Fwd:") ? "Forward" : "New message";
   return (
     <Page title={title} bodyClass="page">
-      <Chrome counts={counts} flash={flash} />
+      <Chrome counts={{ ...counts, failed: 0 }} flash={flash} />
       <main class="main">
         <h1>{title}</h1>
         {error && (

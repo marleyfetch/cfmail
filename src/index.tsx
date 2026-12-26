@@ -1,3 +1,4 @@
+import { exports } from "cloudflare:workers";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
@@ -14,6 +15,7 @@ import {
   type Folder,
   deleteDraft,
   deleteIdentity,
+  draftInput,
   blockSenders,
   conversationsOf,
   findFiles,
@@ -24,8 +26,10 @@ import {
   sendersOf,
   unblock,
   getDraft,
+  holdDraft,
+  isOutgoing,
+  releaseDraft,
   getMessage,
-  listDraftFiles,
   listContacts,
   listDrafts,
   listIdentities,
@@ -43,7 +47,8 @@ import {
 } from "./db";
 import { fetchImage, inlineImages, proxyImages } from "./images";
 import { storeInbound } from "./inbound";
-import { checkFiles, defaultFrom, MAX_FILE_BYTES, replyAllCc, replyDefaults, SendBody, SendError, sendMail, TOO_BIG } from "./send";
+import { mailOf, Outbox } from "./outbox";
+import { checkFiles, checkFrom, defaultFrom, MAX_FILE_BYTES, replyAllCc, replyDefaults, SendError, TOO_BIG } from "./send";
 import {
   ComposeFiles,
   ComposePage,
@@ -314,32 +319,24 @@ const composeValues = async (env: Env, f: Record<string, unknown>) => {
   };
 };
 
+const ON_ITS_WAY = "This message is already being sent.";
 app.get("/compose", async (c) => {
   const saved = c.req.query("draft") ? await getDraft(c.env, c.req.query("draft")!) : null;
   if (saved) {
-    const values: ComposeValues = {
-      draft: saved.id,
-      from: saved.from_addr,
-      to: saved.to_list,
-      cc: saved.cc_list,
-      bcc: saved.bcc_list,
-      subject: saved.subject,
-      text: saved.text,
-      reply: saved.reply_to ?? undefined,
-      files: await listDraftFiles(c.env, saved.id),
-    };
+    const values = await draftInput(c.env, saved);
+    const error = saved.status === "held" || saved.status === "sending" ? ON_ITS_WAY : (saved.error ?? undefined);
     const [counts, f, identities, contacts] = await Promise.all([
       unreadCounts(c.env),
       takeFlash(c),
       listIdentities(c.env),
       listContacts(c.env),
     ]);
-    return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} contacts={contacts} counts={counts} values={values} flash={f} />);
+    return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} contacts={contacts} counts={counts} values={values} error={error} flash={f} />);
   }
   const [reply, forward] = await Promise.all(
     [c.req.query("reply"), c.req.query("forward")].map((id) => (id ? getMessage(c.env, id) : null)),
   );
-  let values: ComposeValues = { from: await defaultFrom(c.env), to: "", cc: "", bcc: "", subject: "", text: "", files: [] };
+  let values: ComposeValues = { draft: crypto.randomUUID(), from: await defaultFrom(c.env), to: "", cc: "", bcc: "", subject: "", text: "", files: [] };
   if (reply) {
     const d = replyDefaults(c.env, reply, values.from);
     const cc = c.req.query("all") ? replyAllCc(c.env, reply) : [];
@@ -360,7 +357,8 @@ app.get("/compose", async (c) => {
   return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} contacts={contacts} counts={counts} values={values} flash={f} />);
 });
 const uploadLimit = bodyLimit({ maxSize: MAX_FILE_BYTES + 2 * 1024 * 1024, onError: (c) => c.text(TOO_BIG, 413) });
-const storeDraft = (env: Env, values: Awaited<ReturnType<typeof composeValues>>, uploads: File[]) => {
+const storeDraft = async (env: Env, values: Awaited<ReturnType<typeof composeValues>>, uploads: File[]) => {
+  if (await isOutgoing(env, values.draft)) throw new SendError(ON_ITS_WAY, 409);
   checkFiles([...values.files, ...uploads]);
   return saveDraft(env, values, uploads);
 };
@@ -369,22 +367,25 @@ app.post("/compose", uploadLimit, async (c) => {
   const values = await composeValues(c.env, f);
   const uploads = uploadsIn(f);
   const save = f.intent === "save";
-  const list = (s: string) => s.split(",").map((a) => a.trim()).filter(Boolean);
-  let sentId: string;
+  const held = async (id: string) => {
+    await flash(c, { text: "Sending…", unsend: id });
+    return c.redirect(values.reply ? `/m/${values.reply}` : "/", 303);
+  };
   try {
+    if (!save && values.draft && (await isOutgoing(c.env, values.draft))) return held(values.draft);
     if (values.files.length < fileIds(f).length)
       throw new SendError("A file you attached has been deleted. Attach it again, or send without it.", 400);
-    if (save || uploads.length) {
-      const draft = await storeDraft(c.env, values, uploads);
-      if (save) {
-        await flash(c, { text: "Draft saved." });
-        return c.redirect(`/compose?draft=${draft.id}`, 303);
-      }
-      Object.assign(values, { draft: draft.id, files: draft.files });
+    const draft = await storeDraft(c.env, values, uploads);
+    if (save) {
+      await flash(c, { text: "Draft saved." });
+      return c.redirect(`/compose?draft=${draft.id}`, 303);
     }
-    const parent = values.reply ? await getMessage(c.env, values.reply) : undefined;
-    const mail = SendBody.parse({ ...values, to: list(values.to), cc: list(values.cc), bcc: list(values.bcc), attachments: values.files.map(({ id }) => ({ id })) });
-    sentId = await sendMail(c.env, mail, parent ?? undefined);
+    Object.assign(values, { draft: draft.id, files: draft.files });
+    checkFrom(c.env, mailOf(values).from);
+    // The timer first: if the second step fails, the timer finds nothing to send, and the draft is still there.
+    await exports.Outbox.getByName(draft.id).hold(draft.id);
+    await holdDraft(c.env, draft.id);
+    return held(draft.id);
   } catch (e) {
     const [identities, contacts] = await Promise.all([listIdentities(c.env), listContacts(c.env)]);
     const page = (error: string) => <ComposePage domain={c.env.DOMAIN} identities={identities} contacts={contacts} counts={{}} values={values} error={error} />;
@@ -392,9 +393,12 @@ app.post("/compose", uploadLimit, async (c) => {
     if (e instanceof SendError) return c.html(page(`Not sent: ${e.message}`), e.status);
     throw e;
   }
-  if (values.draft) await deleteDraft(c.env, values.draft);
-  await flash(c, { text: "Message sent.", view: `/m/${sentId}` });
-  return c.redirect(values.reply ? `/m/${values.reply}` : "/", 303);
+});
+app.post("/compose/undo", async (c) => {
+  const { draft } = await c.req.parseBody();
+  const undone = await releaseDraft(c.env, z.string().parse(draft));
+  await flash(c, { text: undone ? "Undone. The message wasn't sent." : "Too late to undo." });
+  return c.redirect(undone ? `/compose?draft=${undone.id}` : "/", 303);
 });
 app.post("/drafts", uploadLimit, async (c) => {
   const f = await c.req.parseBody({ all: true });
@@ -470,6 +474,7 @@ app.post("/settings/keys/:id/delete", async (c) => {
   return c.redirect("/settings", 303);
 });
 
+export { Outbox };
 export default {
   fetch: app.fetch,
   async email(message, env) {

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
-import { call, sessionCookie } from "./helpers";
+import { call, deliver, sessionCookie } from "./helpers";
 
 const ours = (local: string) => `${local}@${env.DOMAIN}`;
 const post = async (path: string, fields: [string, string][]) =>
@@ -52,6 +52,7 @@ it("removes the draft once it is sent", async () => {
   const before = await draftCount();
 
   await post("/compose", [["draft", id], ["from", ours("hello")], ["to", "ana@example.org"], ["subject", "Ready"], ["text", "Done."]]);
+  await deliver();
   expect(await draftCount()).toBe(before - 1);
 });
 

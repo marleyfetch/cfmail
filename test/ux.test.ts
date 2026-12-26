@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
 import { getMessage } from "../src/db";
 import { storeInbound } from "../src/inbound";
-import { bytes, call, sessionCookie } from "./helpers";
+import { bytes, call, deliver, sessionCookie } from "./helpers";
 
 const ours = (local: string) => `${local}@${env.DOMAIN}`;
 const post = async (path: string, fields: [string, string][], cookie = "") =>
@@ -138,7 +138,8 @@ it("confirms a send and returns to where you were", async () => {
     ["reply", parent],
   ]);
   expect(res.headers.get("location")).toBe(`/m/${parent}`);
-  expect(await page(`/m/${parent}`, flashOf(res))).toMatch(/Message sent\.[\s\S]*?View message/);
+  expect(await page(`/m/${parent}`, flashOf(res))).toMatch(/Sending…[\s\S]*?Undo/);
+  await deliver();
 });
 
 it("sends Bcc", async () => {
@@ -150,6 +151,7 @@ it("sends Bcc", async () => {
     ["subject", "Hi"],
     ["text", "Hello."],
   ]);
+  await deliver();
   expect(send.mock.calls[0][0]).toMatchObject({ bcc: ["boss@example.org"] });
 });
 

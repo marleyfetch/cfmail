@@ -184,10 +184,12 @@ export const unreadCounts = async (env: Env) =>
   Object.fromEntries(
     (
       await env.DB.prepare(
-        "SELECT folder, COUNT(DISTINCT thread_id) AS n FROM messages WHERE is_read = 0 GROUP BY folder UNION ALL SELECT 'drafts', COUNT(*) FROM drafts",
-      ).all<{ folder: Folder | "drafts"; n: number }>()
+        `SELECT folder, COUNT(DISTINCT thread_id) AS n FROM messages WHERE is_read = 0 GROUP BY folder
+         UNION ALL SELECT 'drafts', COUNT(*) FROM drafts WHERE status IN ('draft', 'failed')
+         UNION ALL SELECT 'failed', COUNT(*) FROM drafts WHERE status = 'failed'`,
+      ).all<{ folder: Folder | "drafts" | "failed"; n: number }>()
     ).results.map((r) => [r.folder, r.n]),
-  ) as Partial<Record<Folder | "drafts", number>>;
+  ) as Partial<Record<Folder | "drafts" | "failed", number>>;
 
 export const listThread = async (env: Env, m: Message) =>
   (
@@ -338,6 +340,8 @@ export type Draft = {
   text: string;
   reply_to: string | null;
   updated_at: number;
+  status: "draft" | "held" | "sending" | "failed";
+  error: string | null;
 };
 export type DraftFile = Attachment & { draft_id: string | null };
 export type DraftInput = { draft?: string; from: string; to: string; cc: string; bcc: string; subject: string; text: string; reply?: string; files: DraftFile[] };
@@ -379,7 +383,8 @@ export async function saveDraft(env: Env, d: DraftInput, uploads: File[] = []) {
       `INSERT INTO drafts (id, from_addr, to_list, cc_list, bcc_list, subject, text, reply_to, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
        ON CONFLICT (id) DO UPDATE SET from_addr = ?2, to_list = ?3, cc_list = ?4, bcc_list = ?5, subject = ?6, text = ?7,
-         reply_to = ?8, updated_at = ?9`,
+         reply_to = ?8, updated_at = ?9, status = 'draft', error = NULL
+       WHERE status IN ('draft', 'failed')`,
     ).bind(id, d.from, d.to, d.cc, d.bcc, d.subject, d.text, d.reply ?? null, Date.now()),
     env.DB.prepare(
       "DELETE FROM draft_files WHERE draft_id = ? AND id NOT IN (SELECT value FROM json_each(?)) RETURNING r2_key",
@@ -397,6 +402,29 @@ export async function saveDraft(env: Env, d: DraftInput, uploads: File[] = []) {
 export const getDraft = (env: Env, id: string) => env.DB.prepare("SELECT * FROM drafts WHERE id = ?").bind(id).first<Draft>();
 export const listDrafts = async (env: Env) =>
   (await env.DB.prepare("SELECT * FROM drafts ORDER BY updated_at DESC LIMIT 200").all<Draft>()).results;
+export const draftInput = async (env: Env, d: Draft): Promise<DraftInput> => ({
+  draft: d.id,
+  from: d.from_addr,
+  to: d.to_list,
+  cc: d.cc_list,
+  bcc: d.bcc_list,
+  subject: d.subject,
+  text: d.text,
+  reply: d.reply_to ?? undefined,
+  files: await listDraftFiles(env, d.id),
+});
+
+export const isOutgoing = async (env: Env, id: string | undefined) =>
+  !!id && !!(await env.DB.prepare("SELECT 1 FROM drafts WHERE id = ? AND status IN ('held', 'sending')").bind(id).first());
+export const holdDraft = (env: Env, id: string) =>
+  env.DB.prepare("UPDATE drafts SET status = 'held', error = NULL WHERE id = ? AND status IN ('draft', 'failed')").bind(id).run();
+export const releaseDraft = (env: Env, id: string) =>
+  env.DB.prepare("UPDATE drafts SET status = 'draft' WHERE id = ? AND status = 'held' RETURNING id").bind(id).first<{ id: string }>();
+export const claimHeld = (env: Env, id: string) =>
+  env.DB.prepare("UPDATE drafts SET status = 'sending' WHERE id = ? AND status = 'held' RETURNING *").bind(id).first<Draft>();
+export const failDraft = (env: Env, id: string, error: string) =>
+  env.DB.prepare("UPDATE drafts SET status = 'failed', error = ? WHERE id = ? AND status = 'sending'").bind(error, id).run();
+
 export async function deleteDraft(env: Env, id: string) {
   const [files] = await env.DB.batch<{ r2_key: string }>([
     env.DB.prepare("DELETE FROM draft_files WHERE draft_id = ? RETURNING r2_key").bind(id),

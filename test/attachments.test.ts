@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { getMessage, listAttachments } from "../src/db";
 import worker from "../src/index";
 import { storeInbound } from "../src/inbound";
-import { BASE, bytes, call, createKey, sessionCookie } from "./helpers";
+import { BASE, bytes, call, createKey, deliver, sessionCookie } from "./helpers";
 
 const ours = (local: string) => `${local}@${env.DOMAIN}`;
 const post = async (path: string, fields: [string, string | File][]) => {
@@ -60,6 +60,7 @@ it("sends an attached file and keeps it with the sent copy", async () => {
   const res = await post("/compose", [...mail(), ["files", file("notes.txt", "hello file")]]);
 
   expect(res.status).toBe(303);
+  await deliver();
   expect(sentFiles(send)).toEqual([{ disposition: "attachment", filename: "notes.txt", type: "text/plain", content: "hello file" }]);
 
   const id = await lastSent();
@@ -73,6 +74,7 @@ it("sends an attached file and keeps it with the sent copy", async () => {
 it("sends no attachments when the file picker is left empty", async () => {
   const send = mockSend();
   await post("/compose", [...mail(), ["files", file("", "", "application/octet-stream")]]);
+  await deliver();
   expect(send.mock.calls[0][0]).not.toHaveProperty("attachments", expect.anything());
   expect(await getMessage(env, await lastSent())).toMatchObject({ has_attachments: 0 });
 });
@@ -96,6 +98,7 @@ it("sends a draft's files and then removes the draft's copies", async () => {
   const send = mockSend();
   const { id, files } = await save([["files", file("plan.txt", "the plan")]]);
   await post("/compose", [...mail(), ["draft", id], ["file", idsIn(files)[0]]]);
+  await deliver();
 
   expect(sentFiles(send)).toMatchObject([{ filename: "plan.txt", content: "the plan" }]);
   expect(await stored(`draft/${id}/`)).toEqual([]);
@@ -110,9 +113,12 @@ it("removes a discarded draft's files", async () => {
 
 it("keeps new files when sending fails", async () => {
   vi.spyOn(env.EMAIL, "send").mockRejectedValue(new Error("E_RATE_LIMIT_EXCEEDED: slow down"));
-  const res = await post("/compose", [...mail(), ["files", file("keep.txt", "keep me")]]);
-  expect(res.status).toBe(502);
-  const html = await res.text();
+  const { id } = await save([["files", file("keep.txt", "keep me")]]);
+  const saved = await page(`/compose?draft=${id}`);
+  await post("/compose", [...mail(), ["draft", id], ["file", idsIn(saved)[0]]]);
+  await deliver();
+  const html = await page(`/compose?draft=${id}`);
+  expect(html).toContain("E_RATE_LIMIT_EXCEEDED");
   expect(html).toContain("keep.txt");
   expect(html).toMatch(/name="draft" value="[0-9a-f-]{36}"/);
   expect(idsIn(html)).toHaveLength(1);
@@ -126,6 +132,7 @@ it("forwards the original's files, except those unticked", async () => {
   const [one, two] = idsIn(html);
 
   await post("/compose", [...mail(), ["file", two]]);
+  await deliver();
   expect(one).not.toBe(two);
   expect(sentFiles(send)).toEqual([{ disposition: "attachment", filename: "two.pdf", type: "application/pdf", content: "second" }]);
 });
@@ -151,6 +158,7 @@ it("keeps a saved forward's files after the original is deleted", async () => {
 
   const send = mockSend();
   await post("/compose", [...mail(), ["draft", saved.id], ...idsIn(saved.files).map((f): [string, string] => ["file", f])]);
+  await deliver();
   expect(sentFiles(send).map((f) => f.filename)).toEqual(["one.txt", "two.pdf"]);
 });
 

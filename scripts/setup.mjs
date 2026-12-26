@@ -22,7 +22,7 @@ export const changes = ({ domain, routingOn, sendingOn, firstDeploy, version }) 
   ...(sendingOn ? [] : [`Turn on Email Sending for ${domain} (adds cf-bounce.${domain} records, and DMARC if you have none)`]),
   ...(firstDeploy
     ? [
-        `Create the cfmail ${version} Worker at https://mail.${domain}, a D1 database and an R2 bucket`,
+        `Create the cfmail ${version} Worker at https://mail.${domain}, a D1 database, an R2 bucket and a Durable Object`,
         `Route mail for *@${domain} to the Worker`,
         "Create the database tables",
       ]

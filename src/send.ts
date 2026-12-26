@@ -33,7 +33,7 @@ export type Outgoing = z.infer<typeof SendBody>;
 export class SendError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 502,
+    readonly status: 400 | 409 | 502,
   ) {
     super(message);
   }
@@ -104,9 +104,12 @@ export function replyAllCc(env: Env, parent: Message) {
   });
 }
 
+export function checkFrom(env: Env, from: string) {
+  if (!from.toLowerCase().endsWith(`@${env.DOMAIN}`)) throw new SendError(`From must be an address @${env.DOMAIN}`, 400);
+}
+
 export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Promise<string> {
-  if (!mail.from.toLowerCase().endsWith(`@${env.DOMAIN}`))
-    throw new SendError(`From must be an address @${env.DOMAIN}`, 400);
+  checkFrom(env, mail.from);
 
   const files = await loadFiles(env, mail.attachments ?? []);
   const name = await env.DB.prepare("SELECT name FROM identities WHERE address = lower(?)").bind(mail.from).first<string>("name");

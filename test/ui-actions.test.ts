@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
 import { getMessage } from "../src/db";
 import { storeInbound } from "../src/inbound";
-import { bytes, call, sessionCookie } from "./helpers";
+import { bytes, call, deliver, sessionCookie } from "./helpers";
 
 const ours = (local: string) => `${local}@${env.DOMAIN}`;
 const form = async (path: string, fields: Record<string, string>) =>
@@ -28,6 +28,7 @@ it("sends a composed message and shows it in sent", async () => {
 
   expect(res.status).toBe(303);
   expect(res.headers.get("location")).toBe("/");
+  await deliver();
   expect(send.mock.calls[0][0]).toMatchObject({ to: ["ana@example.org", "bob@example.org"], subject: "Team lunch" });
   expect(await page("/?folder=sent")).toContain("Team lunch");
 });
@@ -35,10 +36,10 @@ it("sends a composed message and shows it in sent", async () => {
 it("shows the send error and keeps what was typed", async () => {
   vi.spyOn(env.EMAIL, "send").mockRejectedValue(new Error("E_RECIPIENT_SUPPRESSED: recipient is suppressed"));
 
-  const res = await form("/compose", { from: ours("hello"), to: "ana@example.org", subject: "Hello", text: "Draft body" });
-
-  expect(res.status).toBe(502);
-  const html = await res.text();
+  await form("/compose", { from: ours("hello"), to: "ana@example.org", subject: "Hello", text: "Draft body" });
+  await deliver();
+  const id = (await env.DB.prepare("SELECT id FROM drafts WHERE text = 'Draft body'").first<string>("id"))!;
+  const html = await page(`/compose?draft=${id}`);
   expect(html).toContain("E_RECIPIENT_SUPPRESSED");
   expect(html).toContain("Draft body");
 });
@@ -101,6 +102,7 @@ it("creates an API key, shows it once, and deletes it", async () => {
 it("lists sent mail by recipient", async () => {
   vi.spyOn(env.EMAIL, "send").mockResolvedValue({ messageId: "<to-1@cf.example>" });
   await form("/compose", { from: ours("hello"), to: "carol@example.org", subject: "For Carol", text: "hi" });
+  await deliver();
 
   expect(await page("/?folder=sent")).toMatch(/To carol@example\.org[\s\S]*For Carol/);
 });

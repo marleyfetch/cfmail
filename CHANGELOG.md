@@ -8,6 +8,13 @@ cfmail follows [Semantic Versioning](https://semver.org). Each release is a git 
 
 While the version is 0.x, a minor release may still include a breaking change. Its entry here will say so.
 
+## Unreleased
+
+Updating runs one database migration; setup applies it.
+
+- Undo send: a message you send from the web waits a few seconds, and Undo takes you back to the draft with its files. Mail sent through the REST API or MCP server still goes out right away.
+- A message that couldn't be sent goes back to Drafts with the reason, and every page says so until you deal with it.
+
 ## 0.3.0
 
 Updating runs two database migrations; setup applies them.

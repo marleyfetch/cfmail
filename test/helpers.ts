@@ -1,4 +1,5 @@
-import { env } from "cloudflare:workers";
+import { runDurableObjectAlarm } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
 import worker from "../src/index";
 
 export const BASE = "http://localhost";
@@ -25,4 +26,10 @@ export const createKey = async (name = "test", read_only = false) => {
     body: JSON.stringify({ name, read_only }),
   });
   return (await res.json()) as { id: string; key: string };
+};
+
+// Ends the wait after Send for every held message.
+export const deliver = async () => {
+  const { results } = await env.DB.prepare("SELECT id FROM drafts WHERE status = 'held'").all<{ id: string }>();
+  for (const { id } of results) await runDurableObjectAlarm(exports.Outbox.getByName(id));
 };
