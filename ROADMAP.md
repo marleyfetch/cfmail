@@ -21,6 +21,7 @@ The biggest gaps against an everyday client: no undo send, and no way to see whe
 - **Import.** Bring in an mbox file, such as a Google Takeout export, so moving from Gmail keeps your history.
 - **Trash retention.** Use a Cron Trigger to empty Trash 30 days after a message lands there, as Gmail does. Show the rule in Trash.
 - **Rules.** Act on mail as it arrives: "from X" or "to Y" → archive, star or mark read. Catch-all domains get a lot of mail to one-off addresses, and this is where rules pay off.
+- **Passkeys.** Log in with a fingerprint, face or security key instead of typing the password. The password stays as the way back in if you lose the device.
 - **Install and notifications.** Add a web app manifest so the UI installs on phones and desktops, and Web Push to notify you of new mail.
 
 ## 1.0: a promise to keep
@@ -36,7 +37,7 @@ The biggest gaps against an everyday client: no undo send, and no way to see whe
 
 - **JMAP (RFC 8620/8621).** It's the modern standard mail protocol over HTTP, which fits a Worker. It would let other mail apps connect to cfmail.
 - **IMAP.** Workers can now accept raw TCP connections, so IMAP may be possible. It's much bigger than JMAP; check it only if people need their existing apps.
-- **Passkeys,** or putting Cloudflare Access in front of the UI as an alternative to a password.
+- **Cloudflare Access** in front of the UI, as an alternative to a password.
 - **More than one domain** in a single install.
 - **Scheduled send and snooze.** Both could build on undo send: hold the action and run it at a chosen time.
 - **Fetch images when mail arrives,** so the sender can't tell when you opened the message. Shown images already load through the Worker, which hides your IP address.
