@@ -10,12 +10,12 @@ You can receive all mail for the domain, send as any address on it, and read it 
 
 The biggest gaps against an everyday client: no undo send, and no way to see whether sent mail was delivered.
 
-## 0.3: writing
+## 0.4: sending
 
 - **Undo send.** Hold a message for a short time after Send, 10 seconds by default, so it can be taken back.
 - **Delivery status in Sent.** Subscribe to Email Sending events through Queues and mark sent messages as delivered, bounced or suppressed.
 
-## 0.4: your data and your devices
+## 0.5: your data and your devices
 
 - **Export.** Download all mail as mbox, built from the raw messages already in R2. People should be able to leave as easily as they arrived.
 - **Import.** Bring in an mbox file, such as a Google Takeout export, so moving from Gmail keeps your history.
