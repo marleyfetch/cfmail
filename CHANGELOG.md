@@ -13,6 +13,7 @@ While the version is 0.x, a minor release may still include a breaking change. I
 Updating runs two database migrations; setup applies them.
 
 - Give each address you send from a display name and a signature, and choose which one new messages start from, under Settings. The name also applies to mail sent through the REST API and MCP server.
+- To, Cc and Bcc suggest people you've written to or heard from.
 - Attach files when you write: up to 32, 18 MB in total. They're saved with the draft, and Sent keeps a copy.
 - Forwarding includes the original's attachments. Untick any you want to leave out.
 - The REST API and MCP server take `attachments` when sending and replying, as new files or by the id of one on a stored message.

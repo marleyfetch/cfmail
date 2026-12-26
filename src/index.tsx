@@ -26,6 +26,7 @@ import {
   getDraft,
   getMessage,
   listDraftFiles,
+  listContacts,
   listDrafts,
   listIdentities,
   saveDraft,
@@ -327,8 +328,13 @@ app.get("/compose", async (c) => {
       reply: saved.reply_to ?? undefined,
       files: await listDraftFiles(c.env, saved.id),
     };
-    const [counts, f, identities] = await Promise.all([unreadCounts(c.env), takeFlash(c), listIdentities(c.env)]);
-    return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} counts={counts} values={values} flash={f} />);
+    const [counts, f, identities, contacts] = await Promise.all([
+      unreadCounts(c.env),
+      takeFlash(c),
+      listIdentities(c.env),
+      listContacts(c.env),
+    ]);
+    return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} contacts={contacts} counts={counts} values={values} flash={f} />);
   }
   const [reply, forward] = await Promise.all(
     [c.req.query("reply"), c.req.query("forward")].map((id) => (id ? getMessage(c.env, id) : null)),
@@ -342,11 +348,16 @@ app.get("/compose", async (c) => {
     const subject = /^fwd?:/i.test(forward.subject) ? forward.subject : `Fwd: ${forward.subject}`;
     values = { ...values, from: replyDefaults(c.env, forward, values.from).from, subject, text: forwardBody(forward), files: await listAttachments(c.env, forward.id) };
   }
-  const [counts, f, identities] = await Promise.all([unreadCounts(c.env), takeFlash(c), listIdentities(c.env)]);
+  const [counts, f, identities, contacts] = await Promise.all([
+    unreadCounts(c.env),
+    takeFlash(c),
+    listIdentities(c.env),
+    listContacts(c.env),
+  ]);
   const signature = identities.find((i) => i.address === values.from.toLowerCase())?.signature;
   // Mail apps hide everything after "-- ", so only use it when no quote follows.
   if (signature) values.text = `\n\n${values.text ? "" : "-- \n"}${signature}${values.text}`;
-  return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} counts={counts} values={values} flash={f} />);
+  return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} contacts={contacts} counts={counts} values={values} flash={f} />);
 });
 const uploadLimit = bodyLimit({ maxSize: MAX_FILE_BYTES + 2 * 1024 * 1024, onError: (c) => c.text(TOO_BIG, 413) });
 const storeDraft = (env: Env, values: Awaited<ReturnType<typeof composeValues>>, uploads: File[]) => {
@@ -375,8 +386,8 @@ app.post("/compose", uploadLimit, async (c) => {
     const mail = SendBody.parse({ ...values, to: list(values.to), cc: list(values.cc), bcc: list(values.bcc), attachments: values.files.map(({ id }) => ({ id })) });
     sentId = await sendMail(c.env, mail, parent ?? undefined);
   } catch (e) {
-    const identities = await listIdentities(c.env);
-    const page = (error: string) => <ComposePage domain={c.env.DOMAIN} identities={identities} counts={{}} values={values} error={error} />;
+    const [identities, contacts] = await Promise.all([listIdentities(c.env), listContacts(c.env)]);
+    const page = (error: string) => <ComposePage domain={c.env.DOMAIN} identities={identities} contacts={contacts} counts={{}} values={values} error={error} />;
     if (e instanceof z.ZodError) return c.html(page("Check the addresses. Each one must be a full email address."), 400);
     if (e instanceof SendError) return c.html(page(`Not sent: ${e.message}`), e.status);
     throw e;

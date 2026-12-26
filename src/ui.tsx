@@ -2,7 +2,7 @@ import type { Child } from "hono/jsx";
 import { version } from "../package.json";
 import { appJsVersion } from "./app-js";
 import { MAX_FILE_BYTES, TOO_BIG } from "./send";
-import { type Attachment, type Draft, type Folder, type Identity, type Message, type MessageSummary } from "./db";
+import { type Attachment, type Contact, type Draft, type Folder, type Identity, type Message, type MessageSummary } from "./db";
 
 const css = `
 :root{color-scheme:light dark;
@@ -850,11 +850,15 @@ export const ComposeFiles = ({ files }: Pick<ComposeValues, "files">) => (
   </>
 );
 
+// Firefox matches typing against the label only, so it has to hold the address too.
+const mailbox = (p: Contact) => (p.name ? `${p.name} <${p.address}>` : undefined);
+
 const addressPattern = (domain: string) => `.+@${domain.replace(/\./g, "\\.")}`;
 
 export const ComposePage = ({
   domain,
   identities,
+  contacts,
   counts,
   values,
   error,
@@ -862,6 +866,7 @@ export const ComposePage = ({
 }: {
   domain: string;
   identities: Identity[];
+  contacts: Contact[];
   counts: Counts;
   values: ComposeValues;
   error?: string;
@@ -894,17 +899,22 @@ export const ComposePage = ({
               list="identities"
             />
             <label for="to">To</label>
-            <input id="to" name="to" type="email" multiple value={values.to} required autofocus={!values.reply} />
+            <input id="to" name="to" type="email" multiple value={values.to} list="people" required autofocus={!values.reply} />
             <label for="cc">Cc</label>
-            <input id="cc" name="cc" type="email" multiple value={values.cc} />
+            <input id="cc" name="cc" type="email" multiple value={values.cc} list="people" />
             <label for="bcc">Bcc</label>
-            <input id="bcc" name="bcc" type="email" multiple value={values.bcc} />
+            <input id="bcc" name="bcc" type="email" multiple value={values.bcc} list="people" />
             <label for="subject">Subject</label>
             <input id="subject" name="subject" value={values.subject} />
           </div>
           <datalist id="identities">
             {identities.map((i) => (
-              <option value={i.address} label={i.name || undefined} data-signature={i.signature} />
+              <option value={i.address} label={mailbox(i)} data-signature={i.signature} />
+            ))}
+          </datalist>
+          <datalist id="people">
+            {contacts.map((p) => (
+              <option value={p.address} label={mailbox(p)} />
             ))}
           </datalist>
           <label for="text" class="sr">

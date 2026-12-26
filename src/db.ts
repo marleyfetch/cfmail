@@ -261,6 +261,30 @@ export const saveIdentity = (env: Env, i: Omit<Identity, "is_default">, isDefaul
 export const deleteIdentity = (env: Env, address: string) =>
   env.DB.prepare("DELETE FROM identities WHERE address = lower(?)").bind(address).run();
 
+export type Contact = { address: string; name: string | null };
+
+// ponytail: people last seen before the newest 1,000 messages of a folder aren't suggested; keep a contacts table if that's missed.
+const newest = (folder: Folder) =>
+  `SELECT * FROM (SELECT from_addr, from_name, to_json, cc_json, unsubscribe, created_at FROM messages
+     WHERE folder = '${folder}' ORDER BY created_at DESC LIMIT 1000)`;
+
+export const listContacts = async (env: Env) =>
+  (
+    await env.DB.prepare(
+      `WITH received AS (${newest("inbox")} UNION ALL ${newest("archive")}), sent AS (${newest("sent")}),
+       seen AS (
+         SELECT value ->> 'address' AS address, NULL AS name, created_at, 1 AS written FROM sent, json_each(to_json)
+         UNION ALL
+         SELECT value ->> 'address', NULL, created_at, 1 FROM sent, json_each(cc_json)
+         UNION ALL
+         SELECT from_addr, nullif(from_name, ''), created_at, 0 FROM received
+         WHERE from_addr <> '' AND unsubscribe IS NULL AND replace(from_addr, '-', '') NOT LIKE '%noreply%'
+       )
+       SELECT lower(address) AS address, max(name) AS name FROM seen
+       GROUP BY lower(address) ORDER BY max(written) DESC, max(created_at) DESC LIMIT 2000`,
+    ).all<Contact>()
+  ).results;
+
 export const listBlocked = async (env: Env) =>
   (await env.DB.prepare("SELECT address FROM blocked ORDER BY address").all<{ address: string }>()).results.map((r) => r.address);
 
