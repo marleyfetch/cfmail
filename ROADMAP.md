@@ -6,16 +6,14 @@ Everything below keeps that shape: one owner, one domain, nothing outside their 
 
 ## Where 0.2 stands
 
-You can receive all mail for the domain, send as any address on it, and read it in a web UI with conversations, folders, Starred, Drafts, Spam, full-text search with Gmail's operators, Gmail's keyboard shortcuts, reply, reply all, forward, selecting several messages, Undo and confirmations. Messages that fail DMARC are flagged and go to Spam, and you can block senders and unsubscribe in one click. Remote images load through your Worker, only when you ask. The REST API and MCP server use API keys, which can be read-only, and setup lists its changes before it makes them.
+You can receive all mail for the domain, send as any address on it, and read it in a web UI with conversations, folders, Starred, Drafts, Spam, full-text search with Gmail's operators, Gmail's keyboard shortcuts, reply, reply all, forward, attachments, a name and signature for each address, selecting several messages, Undo and confirmations. Messages that fail DMARC are flagged and go to Spam, and you can block senders and unsubscribe in one click. Remote images load through your Worker, only when you ask. The REST API and MCP server use API keys, which can be read-only, and setup lists its changes before it makes them.
 
-The biggest gaps against an everyday client: no attachments when you write, no undo send or scheduling, and no way to see whether sent mail was delivered.
+The biggest gaps against an everyday client: no undo send, no address suggestions, and no way to see whether sent mail was delivered.
 
 ## 0.3: writing
 
-- **Attachments on outgoing mail.** The Email Sending binding accepts up to 32 attachments and 25 MiB in total. Forward the original message's attachments too.
-- **Undo send, scheduled send and snooze.** These three are one mechanism: hold the action and run it later. Use a short delay for Undo (10 seconds by default), a chosen time for scheduled send, and the same for snooze.
+- **Undo send.** Hold a message for a short time after Send, 10 seconds by default, so it can be taken back.
 - **Delivery status in Sent.** Subscribe to Email Sending events through Queues and mark sent messages as delivered, bounced or suppressed.
-- **Identities and signatures.** Set a default From address, a display name and a signature for each address you send as.
 - **Address suggestions.** Suggest addresses from people you've written to or heard from. This needs no separate contacts database.
 
 ## 0.4: your data and your devices
@@ -41,6 +39,7 @@ The biggest gaps against an everyday client: no attachments when you write, no u
 - **IMAP.** Workers can now accept raw TCP connections, so IMAP may be possible. It's much bigger than JMAP; check it only if people need their existing apps.
 - **Passkeys,** or putting Cloudflare Access in front of the UI as an alternative to a password.
 - **More than one domain** in a single install.
+- **Scheduled send and snooze.** Both could build on undo send: hold the action and run it at a chosen time.
 - **Fetch images when mail arrives,** so the sender can't tell when you opened the message. Shown images already load through the Worker, which hides your IP address.
 - **Conversations over REST and MCP.** The web UI groups by thread; the API still lists single messages.
 

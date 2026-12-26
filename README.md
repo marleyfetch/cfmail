@@ -103,6 +103,8 @@ Open `https://mail.<your-domain>` and sign in with the admin password. Press `?`
 
 Search covers the subject, people and the whole body, and takes Gmail's operators: `from:`, `to:`, `subject:`, `"exact phrase"`, `has:attachment`, `in:archive`, `is:unread`, `is:starred`, `before:2026-04-01`, `after:2026-04-01`.
 
+Under Settings, give each address you send from a display name and a signature, and pick the one new messages start from.
+
 Mail that fails DMARC goes to Spam. "Report spam" also sends that sender's future mail to Spam; "Not spam" and Settings undo it.
 
 ### REST API

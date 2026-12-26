@@ -242,6 +242,25 @@ export const sendersOf = async (env: Env, ids: string[]) =>
       .all<{ a: string }>()
   ).results.map((r) => r.a);
 
+export type Identity = { address: string; name: string; signature: string; is_default: number };
+
+export const listIdentities = async (env: Env) =>
+  (await env.DB.prepare("SELECT * FROM identities ORDER BY is_default DESC, address").all<Identity>()).results;
+
+export const saveIdentity = (env: Env, i: Omit<Identity, "is_default">, isDefault: boolean) =>
+  env.DB.batch([
+    env.DB.prepare("UPDATE identities SET is_default = 0 WHERE ?").bind(isDefault ? 1 : 0),
+    env.DB.prepare("INSERT OR REPLACE INTO identities (address, name, signature, is_default) VALUES (lower(?), ?, ?, ?)").bind(
+      i.address,
+      i.name,
+      i.signature,
+      isDefault ? 1 : 0,
+    ),
+  ]);
+
+export const deleteIdentity = (env: Env, address: string) =>
+  env.DB.prepare("DELETE FROM identities WHERE address = lower(?)").bind(address).run();
+
 export const listBlocked = async (env: Env) =>
   (await env.DB.prepare("SELECT address FROM blocked ORDER BY address").all<{ address: string }>()).results.map((r) => r.address);
 

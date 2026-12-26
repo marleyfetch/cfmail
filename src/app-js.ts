@@ -22,6 +22,13 @@ if(files)problem.textContent="";status.textContent="Draft saved";history.replace
 catch(e){dirty=was||dirty;status.textContent="";
 if(files){failed=true;problem.textContent=typeof e==="string"&&e?e:"The file wasn't attached. Check your connection and try again."}}
 finally{lock(false)}};
+const from=form.querySelector("#from"),text=form.querySelector("#text");
+const signature=()=>[...form.querySelectorAll("#identities option")].find((o)=>o.value===from.value.trim().toLowerCase())?.dataset.signature||"";
+let signed=signature();
+from.addEventListener("change",()=>{const next=signature(),v=text.value,quote=v.search(/\\n\\n(On .+ wrote:\\n>|-{10} Forwarded message -{10}\\n)/);
+const at=quote<0?v.length:quote,block=(s)=>s&&(quote<0?"\\n\\n-- \\n":"\\n\\n")+s,old=block(signed);
+signed=next;if(block(next)===old||!v.slice(0,at).endsWith(old))return;
+text.value=v.slice(0,at-old.length)+block(next)+v.slice(at);text.dispatchEvent(new Event("input",{bubbles:true}))});
 const save=(files)=>{busy++;queue=queue.then(()=>store(files)).finally(()=>busy--)};
 picker.addEventListener("change",()=>{const files=[...picker.files];picker.value="";failed=false;if(!files.length)return;
 if(files.reduce((n,f)=>n+f.size,0)>picker.dataset.max){problem.textContent=picker.dataset.tooBig;return}save(files)});

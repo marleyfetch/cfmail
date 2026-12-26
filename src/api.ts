@@ -11,7 +11,7 @@ import {
   listMessages,
   updateMessage,
 } from "./db";
-import { replyDefaults, SendBody, SendError, sendMail } from "./send";
+import { defaultFrom, replyDefaults, SendBody, SendError, sendMail } from "./send";
 
 const ReplyBody = SendBody.partial().extend({ text: z.string() });
 const PatchBody = z.object({
@@ -100,6 +100,6 @@ api.post("/messages/:id/reply", async (c) => {
   const parent = await getMessage(c.env, c.req.param("id"));
   if (!parent) return c.json({ error: "Not found" }, 404);
   const body = ReplyBody.parse(await c.req.json());
-  const id = await sendMail(c.env, SendBody.parse({ ...replyDefaults(c.env, parent), ...body }), parent);
+  const id = await sendMail(c.env, SendBody.parse({ ...replyDefaults(c.env, parent, await defaultFrom(c.env)), ...body }), parent);
   return c.json({ id }, 201);
 });

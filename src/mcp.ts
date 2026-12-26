@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { type Auth, requireKey } from "./auth";
 import { FOLDERS, getMessage, listAttachments, listMessages, updateMessage } from "./db";
-import { replyDefaults, SendBody, sendMail } from "./send";
+import { defaultFrom, replyDefaults, SendBody, sendMail } from "./send";
 
 const result = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data) }] });
 const notFound = { content: [{ type: "text" as const, text: "No message with that id." }], isError: true };
@@ -60,7 +60,7 @@ function server(env: Env, readOnly: boolean) {
     async ({ id, ...body }) => {
       const parent = await getMessage(env, id);
       if (!parent) return notFound;
-      const mail = SendBody.parse({ ...replyDefaults(env, parent), ...body });
+      const mail = SendBody.parse({ ...replyDefaults(env, parent, await defaultFrom(env)), ...body });
       return result({ id: await sendMail(env, mail, parent) });
     },
   );

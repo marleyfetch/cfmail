@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { findFiles, type Message } from "./db";
+import { findFiles, listIdentities, type Message } from "./db";
 
 const MAX_FILES = 32;
 // Cloudflare takes 25 MiB per message after base64, which adds a third.
@@ -78,12 +78,17 @@ async function loadFiles(env: Env, wanted: NonNullable<Outgoing["attachments"]>)
 
 const addresses = (json: string) => (JSON.parse(json) as { address: string }[]).map((r) => r.address);
 
-export function replyDefaults(env: Env, parent: Message) {
+export async function defaultFrom(env: Env) {
+  const [first] = await listIdentities(env);
+  return first?.is_default ? first.address : `hello@${env.DOMAIN}`;
+}
+
+export function replyDefaults(env: Env, parent: Message, otherwise = `hello@${env.DOMAIN}`) {
   const ownAddress = [...addresses(parent.to_json), ...addresses(parent.cc_json)].find((a) =>
     a.toLowerCase().endsWith(`@${env.DOMAIN}`),
   );
   return {
-    from: ownAddress ?? `hello@${env.DOMAIN}`,
+    from: ownAddress ?? otherwise,
     to: [parent.from_addr],
     subject: /^re:/i.test(parent.subject) ? parent.subject : `Re: ${parent.subject}`,
   };
@@ -104,12 +109,13 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
     throw new SendError(`From must be an address @${env.DOMAIN}`, 400);
 
   const files = await loadFiles(env, mail.attachments ?? []);
+  const name = await env.DB.prepare("SELECT name FROM identities WHERE address = lower(?)").bind(mail.from).first<string>("name");
   const references = parent?.message_id
     ? [parent.refs ?? parent.in_reply_to, parent.message_id].filter(Boolean).join(" ")
     : null;
   const headers = parent?.message_id ? { "In-Reply-To": parent.message_id, References: references! } : undefined;
   const request = {
-    from: mail.from,
+    from: name ? { email: mail.from, name } : mail.from,
     to: mail.to,
     cc: mail.cc?.length ? mail.cc : undefined,
     bcc: mail.bcc?.length ? mail.bcc : undefined,
@@ -134,9 +140,9 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
   await Promise.all([env.BUCKET.put(rawKey, record), ...files.map((f, n) => env.BUCKET.put(attachments[n].key, f.content))]);
   const recipients = (list?: string[]) => JSON.stringify((list ?? []).map((address) => ({ address, name: "" })));
   const insert = env.DB.prepare(
-    `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, thread_id, from_addr, to_json, cc_json,
+    `INSERT INTO messages (id, folder, message_id, in_reply_to, refs, thread_id, from_addr, from_name, to_json, cc_json,
        subject, snippet, text, html, raw_key, size, has_attachments, is_read, created_at)
-     VALUES (?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+     VALUES (?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
   )
     .bind(
       id,
@@ -145,6 +151,7 @@ export async function sendMail(env: Env, mail: Outgoing, parent?: Message): Prom
       references,
       parent?.thread_id ?? id,
       mail.from,
+      name || null,
       recipients(mail.to),
       recipients(mail.cc),
       mail.subject,

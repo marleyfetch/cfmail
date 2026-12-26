@@ -13,6 +13,7 @@ import {
   FOLDERS,
   type Folder,
   deleteDraft,
+  deleteIdentity,
   blockSenders,
   conversationsOf,
   findFiles,
@@ -26,7 +27,9 @@ import {
   getMessage,
   listDraftFiles,
   listDrafts,
+  listIdentities,
   saveDraft,
+  saveIdentity,
   type Message,
   listAttachments,
   listMessages,
@@ -39,7 +42,7 @@ import {
 } from "./db";
 import { fetchImage, inlineImages, proxyImages } from "./images";
 import { storeInbound } from "./inbound";
-import { checkFiles, MAX_FILE_BYTES, replyAllCc, replyDefaults, SendBody, SendError, sendMail, TOO_BIG } from "./send";
+import { checkFiles, defaultFrom, MAX_FILE_BYTES, replyAllCc, replyDefaults, SendBody, SendError, sendMail, TOO_BIG } from "./send";
 import {
   ComposeFiles,
   ComposePage,
@@ -324,23 +327,26 @@ app.get("/compose", async (c) => {
       reply: saved.reply_to ?? undefined,
       files: await listDraftFiles(c.env, saved.id),
     };
-    const [counts, f] = await Promise.all([unreadCounts(c.env), takeFlash(c)]);
-    return c.html(<ComposePage domain={c.env.DOMAIN} counts={counts} values={values} flash={f} />);
+    const [counts, f, identities] = await Promise.all([unreadCounts(c.env), takeFlash(c), listIdentities(c.env)]);
+    return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} counts={counts} values={values} flash={f} />);
   }
   const [reply, forward] = await Promise.all(
     [c.req.query("reply"), c.req.query("forward")].map((id) => (id ? getMessage(c.env, id) : null)),
   );
-  let values: ComposeValues = { from: `hello@${c.env.DOMAIN}`, to: "", cc: "", bcc: "", subject: "", text: "", files: [] };
+  let values: ComposeValues = { from: await defaultFrom(c.env), to: "", cc: "", bcc: "", subject: "", text: "", files: [] };
   if (reply) {
-    const d = replyDefaults(c.env, reply);
+    const d = replyDefaults(c.env, reply, values.from);
     const cc = c.req.query("all") ? replyAllCc(c.env, reply) : [];
     values = { ...values, from: d.from, to: d.to.join(", "), cc: cc.join(", "), subject: d.subject, text: quoteReply(reply), reply: reply.id };
   } else if (forward) {
     const subject = /^fwd?:/i.test(forward.subject) ? forward.subject : `Fwd: ${forward.subject}`;
-    values = { ...values, from: replyDefaults(c.env, forward).from, subject, text: forwardBody(forward), files: await listAttachments(c.env, forward.id) };
+    values = { ...values, from: replyDefaults(c.env, forward, values.from).from, subject, text: forwardBody(forward), files: await listAttachments(c.env, forward.id) };
   }
-  const [counts, f] = await Promise.all([unreadCounts(c.env), takeFlash(c)]);
-  return c.html(<ComposePage domain={c.env.DOMAIN} counts={counts} values={values} flash={f} />);
+  const [counts, f, identities] = await Promise.all([unreadCounts(c.env), takeFlash(c), listIdentities(c.env)]);
+  const signature = identities.find((i) => i.address === values.from.toLowerCase())?.signature;
+  // Mail apps hide everything after "-- ", so only use it when no quote follows.
+  if (signature) values.text = `\n\n${values.text ? "" : "-- \n"}${signature}${values.text}`;
+  return c.html(<ComposePage domain={c.env.DOMAIN} identities={identities} counts={counts} values={values} flash={f} />);
 });
 const uploadLimit = bodyLimit({ maxSize: MAX_FILE_BYTES + 2 * 1024 * 1024, onError: (c) => c.text(TOO_BIG, 413) });
 const storeDraft = (env: Env, values: Awaited<ReturnType<typeof composeValues>>, uploads: File[]) => {
@@ -369,7 +375,8 @@ app.post("/compose", uploadLimit, async (c) => {
     const mail = SendBody.parse({ ...values, to: list(values.to), cc: list(values.cc), bcc: list(values.bcc), attachments: values.files.map(({ id }) => ({ id })) });
     sentId = await sendMail(c.env, mail, parent ?? undefined);
   } catch (e) {
-    const page = (error: string) => <ComposePage domain={c.env.DOMAIN} counts={{}} values={values} error={error} />;
+    const identities = await listIdentities(c.env);
+    const page = (error: string) => <ComposePage domain={c.env.DOMAIN} identities={identities} counts={{}} values={values} error={error} />;
     if (e instanceof z.ZodError) return c.html(page("Check the addresses. Each one must be a full email address."), 400);
     if (e instanceof SendError) return c.html(page(`Not sent: ${e.message}`), e.status);
     throw e;
@@ -402,13 +409,42 @@ app.get("/settings", async (c) => {
     deleteCookie(c, "newkey", FLASH);
     c.header("cache-control", "no-store");
   }
-  const [counts, keys, f, blocked] = await Promise.all([unreadCounts(c.env), listKeys(c.env), takeFlash(c), listBlocked(c.env)]);
-  return c.html(<SettingsPage counts={counts} keys={keys} newKey={newKey} flash={f} blocked={blocked} />);
+  const [counts, keys, f, blocked, identities] = await Promise.all([
+    unreadCounts(c.env),
+    listKeys(c.env),
+    takeFlash(c),
+    listBlocked(c.env),
+    listIdentities(c.env),
+  ]);
+  return c.html(
+    <SettingsPage domain={c.env.DOMAIN} counts={counts} keys={keys} newKey={newKey} flash={f} blocked={blocked} identities={identities} />,
+  );
 });
 app.post("/settings/keys", async (c) => {
   const { name, read_only } = await c.req.parseBody();
   const { key } = await createKey(c.env, z.string().min(1).max(100).parse(name), read_only === "1");
   await setSignedCookie(c, "newkey", key, c.env.SESSION_SECRET, { ...FLASH, maxAge: 60 });
+  return c.redirect("/settings", 303);
+});
+const IdentityBody = z.object({
+  address: z.email(),
+  // Goes into a mail header, where a line break would start a new one.
+  name: z.string().trim().max(100).regex(/^\P{Cc}*$/u),
+  signature: z.string().max(2000).transform((s) => s.replace(/\r\n/g, "\n").trimEnd()),
+});
+app.post("/settings/identities", async (c) => {
+  const f = await c.req.parseBody();
+  const identity = IdentityBody.safeParse(f);
+  if (!identity.success || !identity.data.address.toLowerCase().endsWith(`@${c.env.DOMAIN}`))
+    return c.text(`Use an address @${c.env.DOMAIN}, a one-line name and a signature of up to 2,000 characters.`, 400);
+  await saveIdentity(c.env, identity.data, f.is_default === "1");
+  await flash(c, { text: `${identity.data.address} saved.` });
+  return c.redirect("/settings", 303);
+});
+app.post("/settings/identities/delete", async (c) => {
+  const { address } = await c.req.parseBody();
+  await deleteIdentity(c.env, z.string().parse(address));
+  await flash(c, { text: `Name and signature for ${address} removed.` });
   return c.redirect("/settings", 303);
 });
 app.post("/settings/unblock", async (c) => {

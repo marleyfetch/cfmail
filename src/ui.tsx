@@ -2,7 +2,7 @@ import type { Child } from "hono/jsx";
 import { version } from "../package.json";
 import { appJsVersion } from "./app-js";
 import { MAX_FILE_BYTES, TOO_BIG } from "./send";
-import { type Attachment, type Draft, type Folder, type Message, type MessageSummary } from "./db";
+import { type Attachment, type Draft, type Folder, type Identity, type Message, type MessageSummary } from "./db";
 
 const css = `
 :root{color-scheme:light dark;
@@ -193,6 +193,12 @@ textarea.body{min-height:42vh;padding:.9rem 1rem;font-family:var(--serif);font-s
 .alert{font-weight:600;color:var(--danger)}
 .blocked{margin:0 0 1rem;padding:0;list-style:none}
 .blocked li{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.35rem 0;border-bottom:1px solid var(--rule)}
+.identity{border-bottom:1px solid var(--rule)}
+.identity summary{padding:.6rem 0;cursor:pointer;overflow-wrap:anywhere}
+.identity summary small{color:var(--pencil)}
+.identity form{padding:.4rem 0 1rem}
+.identity :where(input:not([type=checkbox]),textarea){margin-bottom:.9rem}
+.identity label:has(>input[type=checkbox]){margin:0 0 1rem}
 code.key{word-break:break-all}
 main.login{grid-column:1/-1;grid-row:1/-1;align-self:start;width:calc(100% - 2rem);max-width:22rem;margin:16vh auto 0;padding:2rem 1.75rem;border:1px solid var(--rule);border-radius:14px;background:var(--paper)}
 .login h1{margin-bottom:1.5rem;font-size:1.6rem;letter-spacing:-.03em}
@@ -844,14 +850,18 @@ export const ComposeFiles = ({ files }: Pick<ComposeValues, "files">) => (
   </>
 );
 
+const addressPattern = (domain: string) => `.+@${domain.replace(/\./g, "\\.")}`;
+
 export const ComposePage = ({
   domain,
+  identities,
   counts,
   values,
   error,
   flash,
 }: {
   domain: string;
+  identities: Identity[];
   counts: Counts;
   values: ComposeValues;
   error?: string;
@@ -879,8 +889,9 @@ export const ComposePage = ({
               type="email"
               value={values.from}
               required
-              pattern={`.+@${domain.replace(/\./g, "\\.")}`}
+              pattern={addressPattern(domain)}
               title={`Any address @${domain}`}
+              list="identities"
             />
             <label for="to">To</label>
             <input id="to" name="to" type="email" multiple value={values.to} required autofocus={!values.reply} />
@@ -891,10 +902,17 @@ export const ComposePage = ({
             <label for="subject">Subject</label>
             <input id="subject" name="subject" value={values.subject} />
           </div>
+          <datalist id="identities">
+            {identities.map((i) => (
+              <option value={i.address} label={i.name || undefined} data-signature={i.signature} />
+            ))}
+          </datalist>
           <label for="text" class="sr">
             Message
           </label>
           <textarea id="text" name="text" class="body" required autofocus={!!values.reply}>
+            {/* The browser drops the first line break. */}
+            {"\n"}
             {values.text}
           </textarea>
           <ul class="files" aria-label="Attached files">
@@ -933,13 +951,60 @@ export const ComposePage = ({
 
 type KeyRow = { id: string; name: string; prefix: string; read_only: number; created_at: number; last_used_at: number | null };
 
+const IdentityForm = ({ domain, identity: i }: { domain: string; identity?: Identity }) => {
+  const id = (field: string) => `${field}-${i?.address ?? "new"}`;
+  return (
+    <form method="post" action="/settings/identities">
+      {i ? (
+        <input type="hidden" name="address" value={i.address} />
+      ) : (
+        <>
+          <label for={id("address")}>Address</label>
+          <input
+            id={id("address")}
+            name="address"
+            type="email"
+            placeholder={`you@${domain}`}
+            pattern={addressPattern(domain)}
+            title={`Any address @${domain}`}
+            required
+          />
+        </>
+      )}
+      <label for={id("name")}>Name people see</label>
+      <input id={id("name")} name="name" value={i?.name} maxlength={100} />
+      <label for={id("signature")}>Signature</label>
+      <textarea id={id("signature")} name="signature" rows={4} maxlength={2000}>
+        {"\n"}
+        {i?.signature}
+      </textarea>
+      <label>
+        <input type="checkbox" name="is_default" value="1" checked={!!i?.is_default} />
+        Write new messages from this address
+      </label>
+      <div class="send">
+        <button type="submit">Save</button>
+        {i && (
+          <button type="submit" class="quiet danger" formaction="/settings/identities/delete" formnovalidate>
+            Remove
+          </button>
+        )}
+      </div>
+    </form>
+  );
+};
+
 export const SettingsPage = ({
+  domain,
+  identities,
   counts,
   keys,
   newKey,
   flash,
   blocked,
 }: {
+  domain: string;
+  identities: Identity[];
   counts: Counts;
   keys: KeyRow[];
   newKey?: string;
@@ -1026,6 +1091,25 @@ export const SettingsPage = ({
       ) : (
         <p class="empty">No keys yet. Create one to connect an app or assistant.</p>
       )}
+      <h2>Your addresses</h2>
+      <p>
+        Give an address a name and a signature. You can still send from any address @{domain}, listed here or not. The
+        signature is added when you write here, not to mail sent through the API or by assistants.
+      </p>
+      {identities.map((i) => (
+        <details class="identity">
+          <summary>
+            {i.name && <strong>{i.name} </strong>}
+            {i.address}
+            {!!i.is_default && <small> Default</small>}
+          </summary>
+          <IdentityForm domain={domain} identity={i} />
+        </details>
+      ))}
+      <details class="identity">
+        <summary>Add an address</summary>
+        <IdentityForm domain={domain} />
+      </details>
       <h2>Blocked senders</h2>
       {blocked.length ? (
         <ul class="blocked">
