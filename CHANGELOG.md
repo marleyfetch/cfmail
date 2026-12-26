@@ -8,7 +8,7 @@ cfmail follows [Semantic Versioning](https://semver.org). Each release is a git 
 
 While the version is 0.x, a minor release may still include a breaking change. Its entry here will say so.
 
-## Unreleased
+## 0.3.0
 
 Updating runs two database migrations; setup applies them.
 
